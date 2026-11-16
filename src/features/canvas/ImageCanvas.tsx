@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { Button } from '@mui/material'
 import { ANNOTATION_COLORS, type Annotation, type AnnotationBounds, type AnnotationLabel } from '../annotations/types'
 
@@ -13,11 +13,11 @@ type ImageCanvasProps = {
 }
 
 type Point = { x: number; y: number }
-type ViewTransform = { zoom: number; offsetX: number; offsetY: number }
 type Size = { width: number; height: number }
+type ZoomAnchor = { imageX: number; imageY: number; viewportX: number; viewportY: number }
 type ActiveDrag =
   | { kind: 'draw'; pointerId: number; start: Point }
-  | { kind: 'pan'; pointerId: number; startClient: Point; startOffsetX: number; startOffsetY: number }
+  | { kind: 'pan'; pointerId: number; startClient: Point; startScrollLeft: number; startScrollTop: number }
 
 const MIN_ZOOM = 0.2
 const MAX_ZOOM = 8
@@ -38,57 +38,61 @@ export function ImageCanvas({
   const frameRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<ActiveDrag | null>(null)
   const spacePressedRef = useRef(false)
+  const pendingZoomAnchorRef = useRef<ZoomAnchor | null>(null)
   const [preview, setPreview] = useState<AnnotationBounds | null>(null)
   const [isPanning, setIsPanning] = useState(false)
-  const [view, setView] = useState<ViewTransform>({ zoom: 1, offsetX: 0, offsetY: 0 })
-  const viewRef = useRef(view)
+  const [viewportSize, setViewportSize] = useState<Size>({ width: 0, height: 0 })
+  const [zoom, setZoom] = useState(1)
+  const zoomRef = useRef(zoom)
 
-  const commitView = useCallback((nextView: ViewTransform) => {
-    viewRef.current = nextView
-    setView(nextView)
+  const fitSize = fitImageSize(image.naturalWidth, image.naturalHeight, viewportSize)
+  const canvasSize = { width: fitSize.width * zoom, height: fitSize.height * zoom }
+  const stageSize = {
+    width: Math.max(viewportSize.width, canvasSize.width),
+    height: Math.max(viewportSize.height, canvasSize.height),
+  }
+
+  const measureViewport = useCallback(() => {
+    const frame = frameRef.current
+    if (!frame) return
+    setViewportSize({ width: frame.clientWidth, height: frame.clientHeight })
   }, [])
 
-  const zoomAtPoint = useCallback((factor: number, clientX: number, clientY: number) => {
+  useLayoutEffect(() => {
+    measureViewport()
+    const frame = frameRef.current
+    if (!frame) return
+
+    const observer = new ResizeObserver(measureViewport)
+    observer.observe(frame)
+    return () => observer.disconnect()
+  }, [measureViewport])
+
+  useLayoutEffect(() => {
+    const frame = frameRef.current
     const canvas = canvasRef.current
-    if (!canvas) return
+    const anchor = pendingZoomAnchorRef.current
+    pendingZoomAnchorRef.current = null
+    if (!frame || !canvas) return
 
-    const currentView = viewRef.current
-    const nextZoom = clamp(currentView.zoom * factor, MIN_ZOOM, MAX_ZOOM)
-    if (nextZoom === currentView.zoom) return
+    if (!anchor) {
+      if (zoom === 1) {
+        frame.scrollLeft = 0
+        frame.scrollTop = 0
+      }
+      return
+    }
 
-    const rect = canvas.getBoundingClientRect()
-    const canvasSize = {
-      width: rect.width / currentView.zoom,
-      height: rect.height / currentView.zoom,
-    }
-    const layoutOrigin = {
-      x: rect.left - currentView.offsetX,
-      y: rect.top - currentView.offsetY,
-    }
-    const pointerInCanvas = {
-      x: clientX - layoutOrigin.x,
-      y: clientY - layoutOrigin.y,
-    }
-    const imagePoint = screenToImage(
-      pointerInCanvas,
-      { width: canvas.width, height: canvas.height },
-      canvasSize,
-      currentView,
-    )
-    const pointAtNewZoom = imageToScreen(
-      imagePoint,
-      { width: canvas.width, height: canvas.height },
-      canvasSize,
-      { zoom: nextZoom, offsetX: 0, offsetY: 0 },
-    )
-
-    // Keep the same image point beneath the pointer while the scale changes.
-    commitView({
-      zoom: nextZoom,
-      offsetX: pointerInCanvas.x - pointAtNewZoom.x,
-      offsetY: pointerInCanvas.y - pointAtNewZoom.y,
-    })
-  }, [commitView])
+    // Keep the same original image pixel beneath the pointer after the canvas resizes.
+    const frameRect = frame.getBoundingClientRect()
+    const canvasRect = canvas.getBoundingClientRect()
+    const contentX = canvasRect.left - frameRect.left + frame.scrollLeft
+      + anchor.imageX * canvasSize.width / image.naturalWidth
+    const contentY = canvasRect.top - frameRect.top + frame.scrollTop
+      + anchor.imageY * canvasSize.height / image.naturalHeight
+    frame.scrollLeft = contentX - anchor.viewportX
+    frame.scrollTop = contentY - anchor.viewportY
+  }, [canvasSize.height, canvasSize.width, image.naturalHeight, image.naturalWidth, zoom, stageSize.height, stageSize.width])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -121,17 +125,40 @@ export function ImageCanvas({
     }
   }, [image, annotations, selectedAnnotationId, preview, activeLabel])
 
-  useEffect(() => {
+  const zoomAtPoint = useCallback((factor: number, clientX: number, clientY: number) => {
     const frame = frameRef.current
-    if (!frame) return
+    const canvas = canvasRef.current
+    if (!frame || !canvas || canvas.width === 0 || canvas.height === 0) return false
+
+    const nextZoom = clamp(zoomRef.current * factor, MIN_ZOOM, MAX_ZOOM)
+    if (nextZoom === zoomRef.current) return false
+
+    const frameRect = frame.getBoundingClientRect()
+    const canvasRect = canvas.getBoundingClientRect()
+    pendingZoomAnchorRef.current = {
+      imageX: (clientX - canvasRect.left) * canvas.width / canvasRect.width,
+      imageY: (clientY - canvasRect.top) * canvas.height / canvasRect.height,
+      viewportX: clientX - frameRect.left,
+      viewportY: clientY - frameRect.top,
+    }
+    zoomRef.current = nextZoom
+    setZoom(nextZoom)
+    return true
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
 
     function handleWheel(event: WheelEvent) {
-      event.preventDefault()
-      zoomAtPoint(Math.exp(-event.deltaY * 0.001), event.clientX, event.clientY)
+      // This listener is on the image itself, so margins, scrollbars, and the annotation panel
+      // keep their ordinary scrolling behavior. At a zoom limit, allow scrolling to continue.
+      const factor = Math.exp(-event.deltaY * 0.001)
+      if (zoomAtPoint(factor, event.clientX, event.clientY)) event.preventDefault()
     }
 
-    frame.addEventListener('wheel', handleWheel, { passive: false })
-    return () => frame.removeEventListener('wheel', handleWheel)
+    canvas.addEventListener('wheel', handleWheel, { passive: false })
+    return () => canvas.removeEventListener('wheel', handleWheel)
   }, [zoomAtPoint])
 
   useEffect(() => {
@@ -167,21 +194,11 @@ export function ImageCanvas({
     const canvas = canvasRef.current
     if (!canvas) return { x: 0, y: 0 }
 
-    const currentView = viewRef.current
     const rect = canvas.getBoundingClientRect()
-    const canvasSize = { width: rect.width / currentView.zoom, height: rect.height / currentView.zoom }
-    const layoutOrigin = { x: rect.left - currentView.offsetX, y: rect.top - currentView.offsetY }
-    const pointerInCanvas = { x: event.clientX - layoutOrigin.x, y: event.clientY - layoutOrigin.y }
-    const imagePoint = screenToImage(
-      pointerInCanvas,
-      { width: canvas.width, height: canvas.height },
-      canvasSize,
-      currentView,
-    )
-
+    if (!rect.width || !rect.height) return { x: 0, y: 0 }
     return {
-      x: clamp(imagePoint.x, 0, canvas.width),
-      y: clamp(imagePoint.y, 0, canvas.height),
+      x: clamp((event.clientX - rect.left) * canvas.width / rect.width, 0, canvas.width),
+      y: clamp((event.clientY - rect.top) * canvas.height / rect.height, 0, canvas.height),
     }
   }
 
@@ -202,13 +219,15 @@ export function ImageCanvas({
   function handlePointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
     const shouldPan = event.button === 1 || (event.button === 0 && spacePressedRef.current)
     if (shouldPan) {
+      const frame = frameRef.current
+      if (!frame) return
       event.preventDefault()
       dragRef.current = {
         kind: 'pan',
         pointerId: event.pointerId,
         startClient: { x: event.clientX, y: event.clientY },
-        startOffsetX: viewRef.current.offsetX,
-        startOffsetY: viewRef.current.offsetY,
+        startScrollLeft: frame.scrollLeft,
+        startScrollTop: frame.scrollTop,
       }
       setIsPanning(true)
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -236,11 +255,10 @@ export function ImageCanvas({
     if (!drag || drag.pointerId !== event.pointerId) return
 
     if (drag.kind === 'pan') {
-      commitView({
-        ...viewRef.current,
-        offsetX: drag.startOffsetX + event.clientX - drag.startClient.x,
-        offsetY: drag.startOffsetY + event.clientY - drag.startClient.y,
-      })
+      const frame = frameRef.current
+      if (!frame) return
+      frame.scrollLeft = drag.startScrollLeft - (event.clientX - drag.startClient.x)
+      frame.scrollTop = drag.startScrollTop - (event.clientY - drag.startClient.y)
       return
     }
 
@@ -257,8 +275,8 @@ export function ImageCanvas({
       const bounds = getBounds(drag.start, getCanvasPoint(event))
       const canvas = canvasRef.current
       const rect = canvas?.getBoundingClientRect()
-      const minimumWidth = canvas && rect ? MIN_DRAG_SIZE_CSS_PIXELS * canvas.width / rect.width : Infinity
-      const minimumHeight = canvas && rect ? MIN_DRAG_SIZE_CSS_PIXELS * canvas.height / rect.height : Infinity
+      const minimumWidth = canvas && rect?.width ? MIN_DRAG_SIZE_CSS_PIXELS * canvas.width / rect.width : Infinity
+      const minimumHeight = canvas && rect?.height ? MIN_DRAG_SIZE_CSS_PIXELS * canvas.height / rect.height : Infinity
 
       setPreview(null)
       if (bounds.width >= minimumWidth && bounds.height >= minimumHeight) {
@@ -275,7 +293,14 @@ export function ImageCanvas({
   }
 
   function handleResetView() {
-    commitView({ zoom: 1, offsetX: 0, offsetY: 0 })
+    pendingZoomAnchorRef.current = null
+    zoomRef.current = 1
+    setZoom(1)
+    const frame = frameRef.current
+    if (frame) {
+      frame.scrollLeft = 0
+      frame.scrollTop = 0
+    }
   }
 
   function zoomFromControls(factor: number) {
@@ -294,53 +319,51 @@ export function ImageCanvas({
             size="small"
             aria-label="Zoom out"
             onClick={() => zoomFromControls(1 / ZOOM_STEP)}
-            disabled={view.zoom <= MIN_ZOOM}
+            disabled={zoom <= MIN_ZOOM}
           >−</Button>
-          <span className="zoom-level" aria-live="polite">{Math.round(view.zoom * 100)}%</span>
+          <span className="zoom-level" aria-live="polite">{Math.round(zoom * 100)}%</span>
           <Button
             variant="outlined"
             size="small"
             aria-label="Zoom in"
             onClick={() => zoomFromControls(ZOOM_STEP)}
-            disabled={view.zoom >= MAX_ZOOM}
+            disabled={zoom >= MAX_ZOOM}
           >+</Button>
           <Button variant="text" size="small" onClick={handleResetView}>Reset view</Button>
         </div>
         <span className="view-hint">Wheel to zoom · Focus image, then Space + drag or middle-drag to pan</span>
       </div>
       <div ref={frameRef} className="canvas-frame">
-        <canvas
-          ref={canvasRef}
-          className={`image-canvas${isPanning ? ' image-canvas-panning' : ''}`}
-          style={{ transform: `translate(${view.offsetX}px, ${view.offsetY}px) scale(${view.zoom})` }}
-          aria-label={`Image preview for ${filename}. Click an annotation to select it, drag to create a box, or pan with Space or middle mouse.`}
-          tabIndex={0}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerCancel}
-          onLostPointerCapture={handlePointerCancel}
-          onContextMenu={(event) => event.preventDefault()}
-        />
+        <div
+          className="canvas-stage"
+          style={{ width: stageSize.width, height: stageSize.height }}
+        >
+          <canvas
+            ref={canvasRef}
+            className={`image-canvas${isPanning ? ' image-canvas-panning' : ''}`}
+            style={{ width: canvasSize.width, height: canvasSize.height }}
+            aria-label={`Image preview for ${filename}. Click an annotation to select it, drag to create a box, or pan with Space or middle mouse.`}
+            tabIndex={0}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerCancel}
+            onLostPointerCapture={handlePointerCancel}
+            onContextMenu={(event) => event.preventDefault()}
+          />
+        </div>
       </div>
     </>
   )
 }
 
-/** Forward transform: image pixels -> canvas-local displayed CSS pixels. */
-function imageToScreen(point: Point, imageSize: Size, canvasSize: Size, view: ViewTransform): Point {
-  return {
-    x: view.offsetX + point.x * canvasSize.width / imageSize.width * view.zoom,
-    y: view.offsetY + point.y * canvasSize.height / imageSize.height * view.zoom,
+function fitImageSize(imageWidth: number, imageHeight: number, viewport: Size): Size {
+  if (imageWidth <= 0 || imageHeight <= 0 || viewport.width <= 0 || viewport.height <= 0) {
+    return { width: 0, height: 0 }
   }
-}
 
-/** Inverse transform: canvas-local displayed CSS pixels -> original image pixels. */
-function screenToImage(point: Point, imageSize: Size, canvasSize: Size, view: ViewTransform): Point {
-  return {
-    x: (point.x - view.offsetX) * imageSize.width / (canvasSize.width * view.zoom),
-    y: (point.y - view.offsetY) * imageSize.height / (canvasSize.height * view.zoom),
-  }
+  const fitScale = Math.min(1, viewport.width / imageWidth, viewport.height / imageHeight)
+  return { width: imageWidth * fitScale, height: imageHeight * fitScale }
 }
 
 function getBounds(start: Point, end: Point): AnnotationBounds {

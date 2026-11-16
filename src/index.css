@@ -53,8 +53,9 @@ a { color: inherit; text-decoration: none; }
 .view-controls > button[aria-label="Zoom in"], .view-controls > button[aria-label="Zoom out"] { min-width: 34px; padding-inline: 8px; font-size: 18px; line-height: 1; }
 .zoom-level { min-width: 46px; color: #5c5f72; font-size: 11px; font-variant-numeric: tabular-nums; text-align: center; }
 .view-hint { color: #85889b; font-size: 10px; text-align: right; }
-.canvas-frame { position: relative; display: flex; min-height: 420px; max-height: 72vh; align-items: center; justify-content: center; overflow: hidden; padding: 24px; overscroll-behavior: contain; background-color: #fafafe; background-image: radial-gradient(#e5e6ef 0.7px, transparent 0.7px); background-size: 16px 16px; touch-action: none; }
-.image-canvas { display: block; max-width: 100%; max-height: calc(72vh - 48px); width: auto; height: auto; border-radius: 3px; background: #fff; box-shadow: 0 4px 18px rgba(26, 29, 51, .13); cursor: crosshair; touch-action: none; transform-origin: top left; }
+.canvas-frame { position: relative; height: min(72vh, 720px); min-height: 420px; overflow: auto; scrollbar-gutter: stable; background-color: #fafafe; background-image: radial-gradient(#e5e6ef 0.7px, transparent 0.7px); background-size: 16px 16px; }
+.canvas-stage { display: flex; min-width: 100%; min-height: 100%; align-items: center; justify-content: center; overflow-anchor: none; }
+.image-canvas { display: block; flex: 0 0 auto; border-radius: 3px; background: #fff; box-shadow: 0 4px 18px rgba(26, 29, 51, .13); cursor: crosshair; touch-action: none; }
 .image-canvas-panning { cursor: grabbing; }
 .canvas-empty { display: flex; min-height: 420px; flex-direction: column; align-items: center; justify-content: center; padding: 30px; text-align: center; }
 .canvas-empty h2 { margin: 18px 0 7px; color: #34364a; font-size: 15px; font-weight: 650; }
@@ -92,8 +93,8 @@ a { color: inherit; text-decoration: none; }
   .canvas-actions > button { flex: 1; }
   .view-toolbar { align-items: flex-start; flex-direction: column; padding: 10px 12px; }
   .view-hint { text-align: left; }
-  .canvas-frame, .canvas-empty { min-height: 340px; padding: 14px; }
-  .image-canvas { max-height: calc(72vh - 28px); }
+  .canvas-frame, .canvas-empty { min-height: 340px; }
+  .canvas-frame { height: 65vh; }
   .annotation-panel-header { align-items: flex-start; flex-direction: column; }
   .annotation-panel-actions { width: 100%; flex-wrap: wrap; justify-content: space-between; }
   .annotation-row-content { align-items: flex-start; flex-direction: column; gap: 3px; }
