@@ -1,65 +1,17 @@
 import { useEffect, useReducer, useRef, useState, type ChangeEvent } from 'react'
 import { Button } from '@mui/material'
-import { createAnnotationExport, parseAnnotationExport } from '../annotations/annotationJson'
+import { createAnnotationExport, imageDimensionsMatch, parseAnnotationExport } from '../annotations/annotationJson'
 import { AnnotationPanel } from '../annotations/AnnotationPanel'
 import type { Annotation, AnnotationBounds, AnnotationLabel } from '../annotations/types'
 import { ImageCanvas } from '../canvas/ImageCanvas'
 import { clearSession, loadSession, saveSession } from '../persistence/sessionDatabase'
+import { annotationHistoryReducer, initialAnnotationHistory } from './annotationHistory'
 
 type LoadedImage = {
   requestId: number
   element: HTMLImageElement
   filename: string
   blob: Blob
-}
-
-type AnnotationSnapshot = {
-  annotations: Annotation[]
-  selectedAnnotationId: string | null
-}
-
-type AnnotationHistory = {
-  present: AnnotationSnapshot
-  past: AnnotationSnapshot[]
-  future: AnnotationSnapshot[]
-}
-
-type AnnotationHistoryAction =
-  | { type: 'commit'; snapshot: AnnotationSnapshot }
-  | { type: 'replace'; snapshot: AnnotationSnapshot }
-  | { type: 'select'; id: string | null }
-  | { type: 'undo' }
-  | { type: 'redo' }
-  | { type: 'reset' }
-
-const initialAnnotationHistory: AnnotationHistory = {
-  present: { annotations: [], selectedAnnotationId: null },
-  past: [],
-  future: [],
-}
-
-function annotationHistoryReducer(state: AnnotationHistory, action: AnnotationHistoryAction): AnnotationHistory {
-  switch (action.type) {
-    case 'commit':
-      return { present: action.snapshot, past: [...state.past, state.present], future: [] }
-    case 'replace':
-      return { present: action.snapshot, past: [], future: [] }
-    case 'select':
-      if (state.present.selectedAnnotationId === action.id) return state
-      return { ...state, present: { ...state.present, selectedAnnotationId: action.id } }
-    case 'undo': {
-      if (!state.past.length) return state
-      const present = state.past[state.past.length - 1]
-      return { present, past: state.past.slice(0, -1), future: [...state.future, state.present] }
-    }
-    case 'redo': {
-      if (!state.future.length) return state
-      const present = state.future[state.future.length - 1]
-      return { present, past: [...state.past, state.present], future: state.future.slice(0, -1) }
-    }
-    case 'reset':
-      return initialAnnotationHistory
-  }
 }
 
 const supportedMimeTypes = new Set(['image/png', 'image/jpeg'])
@@ -327,10 +279,10 @@ export function Workspace() {
     setIsImporting(true)
     try {
       const imported = parseAnnotationExport(await file.text())
-      if (
-        imported.image.width !== loadedImage.element.naturalWidth
-        || imported.image.height !== loadedImage.element.naturalHeight
-      ) {
+      if (!imageDimensionsMatch(imported.image, {
+        width: loadedImage.element.naturalWidth,
+        height: loadedImage.element.naturalHeight,
+      })) {
         throw new Error(`This JSON belongs to a ${imported.image.width} × ${imported.image.height} image; the current image is ${loadedImage.element.naturalWidth} × ${loadedImage.element.naturalHeight}.`)
       }
 

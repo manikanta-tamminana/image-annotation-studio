@@ -1,5 +1,3 @@
-import { Button } from '@mui/material'
-
 export function AppHeader() {
   return (
     <header className="app-header">
@@ -8,8 +6,7 @@ export function AppHeader() {
         <span>Image Annotation Studio</span>
       </a>
       <div className="header-actions">
-        <span className="header-caption">Phase 4 · Zoom and pan</span>
-        <Button variant="contained" disableElevation size="small" disabled>New project</Button>
+        <span className="header-caption">Single image workspace</span>
       </div>
     </header>
   )

@@ -21,6 +21,13 @@ export function createAnnotationExport(
   }
 }
 
+export function imageDimensionsMatch(
+  first: { width: number; height: number },
+  second: { width: number; height: number },
+): boolean {
+  return first.width === second.width && first.height === second.height
+}
+
 export function parseAnnotationExport(json: string): AnnotationExport {
   let value: unknown
   try {

@@ -149,14 +149,32 @@ function openDatabase(): Promise<IDBDatabase> {
 
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION)
+    let settled = false
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains('sessions')) db.createObjectStore('sessions', { keyPath: 'id' })
       if (!db.objectStoreNames.contains('images')) db.createObjectStore('images', { keyPath: 'id' })
     }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error ?? new Error('Could not open local session storage.'))
-    request.onblocked = () => reject(new Error('Local session storage is busy in another tab. Close the other tab and try again.'))
+    request.onsuccess = () => {
+      const db = request.result
+      if (settled) {
+        db.close()
+        return
+      }
+      settled = true
+      db.onversionchange = () => db.close()
+      resolve(db)
+    }
+    request.onerror = () => {
+      if (settled) return
+      settled = true
+      reject(request.error ?? new Error('Could not open local session storage.'))
+    }
+    request.onblocked = () => {
+      if (settled) return
+      settled = true
+      reject(new Error('Local session storage is busy in another tab. Close the other tab and try again.'))
+    }
   })
 }
 

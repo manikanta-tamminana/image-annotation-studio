@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { Button } from '@mui/material'
 import { ANNOTATION_COLORS, type Annotation, type AnnotationBounds, type AnnotationLabel } from '../annotations/types'
+import { boundsOf, getBounds, getOppositeCorner, moveBounds, resizeBounds, type Point, type ResizeHandle } from './geometry'
 
 type ImageCanvasProps = {
   image: HTMLImageElement
@@ -13,13 +14,11 @@ type ImageCanvasProps = {
   onSelectAnnotation: (id: string | null) => void
 }
 
-type Point = { x: number; y: number }
 type Size = { width: number; height: number }
 type ZoomAnchor = { imageX: number; imageY: number; viewportX: number; viewportY: number }
-type ResizeHandle = 'nw' | 'ne' | 'sw' | 'se'
 type ActiveDrag =
   | { kind: 'draw'; pointerId: number; start: Point }
-  | { kind: 'pan'; pointerId: number; startClient: Point; startScrollLeft: number; startScrollTop: number }
+  | { kind: 'pan'; pointerId: number; pointerIds?: number[]; startClient: Point; startScrollLeft: number; startScrollTop: number }
   | { kind: 'move'; pointerId: number; id: string; start: Point; origin: AnnotationBounds }
   | { kind: 'resize'; pointerId: number; id: string; handle: ResizeHandle; fixed: Point; origin: AnnotationBounds }
 
@@ -29,7 +28,6 @@ const ZOOM_STEP = 1.2
 const MIN_DRAG_SIZE_CSS_PIXELS = 4
 const HANDLE_RADIUS_CSS_PIXELS = 7
 const HANDLE_HIT_RADIUS_CSS_PIXELS = 12
-const MIN_ANNOTATION_SIZE_PIXELS = 1
 
 /** Draws image-coordinate annotations and reports edits to the workspace. */
 export function ImageCanvas({
@@ -45,6 +43,7 @@ export function ImageCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const frameRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<ActiveDrag | null>(null)
+  const touchPointersRef = useRef(new Map<number, Point>())
   const spacePressedRef = useRef(false)
   const pendingZoomAnchorRef = useRef<ZoomAnchor | null>(null)
   const [preview, setPreview] = useState<AnnotationBounds | null>(null)
@@ -189,6 +188,24 @@ export function ImageCanvas({
       if (event.code === 'Space' && event.target === canvasRef.current) {
         spacePressedRef.current = true
         event.preventDefault()
+        return
+      }
+      if (event.target === canvasRef.current && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        const selected = annotations.find((annotation) => annotation.id === selectedAnnotationId)
+        if (!selected) return
+        event.preventDefault()
+        const step = event.shiftKey ? 10 : 1
+        const delta = {
+          x: event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
+          y: event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0,
+        }
+        onUpdateAnnotation(selected.id, moveBounds(
+          boundsOf(selected),
+          { x: selected.x, y: selected.y },
+          { x: selected.x + delta.x, y: selected.y + delta.y },
+          image.naturalWidth,
+          image.naturalHeight,
+        ))
       }
     }
 
@@ -209,11 +226,12 @@ export function ImageCanvas({
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', handleWindowBlur)
     }
-  }, [])
+  }, [annotations, image.naturalHeight, image.naturalWidth, onUpdateAnnotation, selectedAnnotationId])
 
   function cancelActiveInteraction() {
     const activeDrag = dragRef.current
     dragRef.current = null
+    touchPointersRef.current.clear()
     const canvas = canvasRef.current
     if (activeDrag && canvas?.hasPointerCapture(activeDrag.pointerId)) {
       canvas.releasePointerCapture(activeDrag.pointerId)
@@ -271,6 +289,34 @@ export function ImageCanvas({
   }
 
   function handlePointerDown(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (event.pointerType === 'touch') {
+      const touches = touchPointersRef.current
+      touches.set(event.pointerId, { x: event.clientX, y: event.clientY })
+      if (touches.size >= 2) {
+        const frame = frameRef.current
+        if (!frame) return
+        const points = [...touches.values()]
+        const center = points.reduce((sum, point) => ({
+          x: sum.x + point.x / points.length,
+          y: sum.y + point.y / points.length,
+        }), { x: 0, y: 0 })
+        event.preventDefault()
+        setPreview(null)
+        setEditPreview(null)
+        dragRef.current = {
+          kind: 'pan',
+          pointerId: event.pointerId,
+          pointerIds: [...touches.keys()],
+          startClient: center,
+          startScrollLeft: frame.scrollLeft,
+          startScrollTop: frame.scrollTop,
+        }
+        setIsPanning(true)
+        event.currentTarget.setPointerCapture(event.pointerId)
+        return
+      }
+    }
+
     const shouldPan = event.button === 1 || (event.button === 0 && spacePressedRef.current)
     if (shouldPan) {
       const frame = frameRef.current
@@ -329,13 +375,24 @@ export function ImageCanvas({
 
   function handlePointerMove(event: ReactPointerEvent<HTMLCanvasElement>) {
     const drag = dragRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
+    if (!drag || (drag.pointerId !== event.pointerId && !(drag.kind === 'pan' && drag.pointerIds?.includes(event.pointerId)))) return
 
     if (drag.kind === 'pan') {
       const frame = frameRef.current
       if (!frame) return
-      frame.scrollLeft = drag.startScrollLeft - (event.clientX - drag.startClient.x)
-      frame.scrollTop = drag.startScrollTop - (event.clientY - drag.startClient.y)
+      let pointer = { x: event.clientX, y: event.clientY }
+      if (drag.pointerIds) {
+        touchPointersRef.current.set(event.pointerId, pointer)
+        const points = drag.pointerIds.map((id) => touchPointersRef.current.get(id)).filter((point): point is Point => point !== undefined)
+        if (points.length) {
+          pointer = points.reduce((sum, point) => ({
+            x: sum.x + point.x / points.length,
+            y: sum.y + point.y / points.length,
+          }), { x: 0, y: 0 })
+        }
+      }
+      frame.scrollLeft = drag.startScrollLeft - (pointer.x - drag.startClient.x)
+      frame.scrollTop = drag.startScrollTop - (pointer.y - drag.startClient.y)
       return
     }
 
@@ -352,8 +409,9 @@ export function ImageCanvas({
   }
 
   function handlePointerUp(event: ReactPointerEvent<HTMLCanvasElement>) {
+    if (event.pointerType === 'touch') touchPointersRef.current.delete(event.pointerId)
     const drag = dragRef.current
-    if (!drag || drag.pointerId !== event.pointerId) return
+    if (!drag || (drag.pointerId !== event.pointerId && !(drag.kind === 'pan' && drag.pointerIds?.includes(event.pointerId)))) return
 
     dragRef.current = null
     setIsPanning(false)
@@ -379,7 +437,9 @@ export function ImageCanvas({
   }
 
   function handlePointerCancel(event: ReactPointerEvent<HTMLCanvasElement>) {
-    if (dragRef.current?.pointerId !== event.pointerId) return
+    if (event.pointerType === 'touch') touchPointersRef.current.delete(event.pointerId)
+    const drag = dragRef.current
+    if (!drag || (drag.pointerId !== event.pointerId && !(drag.kind === 'pan' && drag.pointerIds?.includes(event.pointerId)))) return
     dragRef.current = null
     setPreview(null)
     setEditPreview(null)
@@ -425,7 +485,7 @@ export function ImageCanvas({
           >+</Button>
           <Button variant="text" size="small" onClick={handleResetView}>Reset view</Button>
         </div>
-        <span className="view-hint">Wheel to zoom · Focus image, then Space + drag or middle-drag to pan</span>
+        <span className="view-hint">Wheel to zoom · Space or middle-drag to pan · two-finger drag on touch · arrow keys nudge a selected box</span>
       </div>
       <div ref={frameRef} className="canvas-frame">
         <div
@@ -436,7 +496,7 @@ export function ImageCanvas({
             ref={canvasRef}
             className={`image-canvas${isPanning ? ' image-canvas-panning' : ''}`}
             style={{ width: canvasSize.width, height: canvasSize.height }}
-            aria-label={`Image preview for ${filename}. Click an annotation to select it, drag to create a box, or pan with Space or middle mouse.`}
+            aria-label={`Image preview for ${filename}. Click and drag to create a box, use two-finger drag on touch to pan, and use arrow keys to nudge the selected box.`}
             tabIndex={0}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
@@ -463,72 +523,6 @@ function fitImageSize(imageWidth: number, imageHeight: number, viewport: Size): 
 function isEditableTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false
   return target.isContentEditable || Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'))
-}
-
-function boundsOf(annotation: Annotation): AnnotationBounds {
-  return { x: annotation.x, y: annotation.y, width: annotation.width, height: annotation.height }
-}
-
-function getOppositeCorner(annotation: Annotation, handle: ResizeHandle): Point {
-  switch (handle) {
-    case 'nw': return { x: annotation.x + annotation.width, y: annotation.y + annotation.height }
-    case 'ne': return { x: annotation.x, y: annotation.y + annotation.height }
-    case 'sw': return { x: annotation.x + annotation.width, y: annotation.y }
-    case 'se': return { x: annotation.x, y: annotation.y }
-  }
-}
-
-function moveBounds(origin: AnnotationBounds, start: Point, pointer: Point, imageWidth: number, imageHeight: number): AnnotationBounds {
-  return {
-    ...origin,
-    x: clamp(origin.x + pointer.x - start.x, 0, Math.max(0, imageWidth - origin.width)),
-    y: clamp(origin.y + pointer.y - start.y, 0, Math.max(0, imageHeight - origin.height)),
-  }
-}
-
-function resizeBounds(
-  handle: ResizeHandle,
-  fixed: Point,
-  pointer: Point,
-  imageWidth: number,
-  imageHeight: number,
-): AnnotationBounds {
-  const minLeftWidth = Math.min(MIN_ANNOTATION_SIZE_PIXELS, fixed.x)
-  const minRightWidth = Math.min(MIN_ANNOTATION_SIZE_PIXELS, Math.max(0, imageWidth - fixed.x))
-  const minTopHeight = Math.min(MIN_ANNOTATION_SIZE_PIXELS, fixed.y)
-  const minBottomHeight = Math.min(MIN_ANNOTATION_SIZE_PIXELS, Math.max(0, imageHeight - fixed.y))
-
-  switch (handle) {
-    case 'nw': {
-      const x = clamp(pointer.x, 0, Math.max(0, fixed.x - minLeftWidth))
-      const y = clamp(pointer.y, 0, Math.max(0, fixed.y - minTopHeight))
-      return { x, y, width: fixed.x - x, height: fixed.y - y }
-    }
-    case 'ne': {
-      const right = clamp(pointer.x, Math.min(imageWidth, fixed.x + minRightWidth), imageWidth)
-      const y = clamp(pointer.y, 0, Math.max(0, fixed.y - minTopHeight))
-      return { x: fixed.x, y, width: right - fixed.x, height: fixed.y - y }
-    }
-    case 'sw': {
-      const x = clamp(pointer.x, 0, Math.max(0, fixed.x - minLeftWidth))
-      const bottom = clamp(pointer.y, Math.min(imageHeight, fixed.y + minBottomHeight), imageHeight)
-      return { x, y: fixed.y, width: fixed.x - x, height: bottom - fixed.y }
-    }
-    case 'se': {
-      const right = clamp(pointer.x, Math.min(imageWidth, fixed.x + minRightWidth), imageWidth)
-      const bottom = clamp(pointer.y, Math.min(imageHeight, fixed.y + minBottomHeight), imageHeight)
-      return { x: fixed.x, y: fixed.y, width: right - fixed.x, height: bottom - fixed.y }
-    }
-  }
-}
-
-function getBounds(start: Point, end: Point): AnnotationBounds {
-  return {
-    x: Math.min(start.x, end.x),
-    y: Math.min(start.y, end.y),
-    width: Math.abs(end.x - start.x),
-    height: Math.abs(end.y - start.y),
-  }
 }
 
 function clamp(value: number, min: number, max: number) {
