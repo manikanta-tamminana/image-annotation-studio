@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useReducer, useRef, useState, type ChangeEvent } from 'react'
 import { Button } from '@mui/material'
 import { AnnotationPanel } from '../annotations/AnnotationPanel'
 import type { Annotation, AnnotationBounds, AnnotationLabel } from '../annotations/types'
@@ -8,6 +8,52 @@ type LoadedImage = {
   requestId: number
   element: HTMLImageElement
   filename: string
+}
+
+type AnnotationSnapshot = {
+  annotations: Annotation[]
+  selectedAnnotationId: string | null
+}
+
+type AnnotationHistory = {
+  present: AnnotationSnapshot
+  past: AnnotationSnapshot[]
+  future: AnnotationSnapshot[]
+}
+
+type AnnotationHistoryAction =
+  | { type: 'commit'; snapshot: AnnotationSnapshot }
+  | { type: 'select'; id: string | null }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  | { type: 'reset' }
+
+const initialAnnotationHistory: AnnotationHistory = {
+  present: { annotations: [], selectedAnnotationId: null },
+  past: [],
+  future: [],
+}
+
+function annotationHistoryReducer(state: AnnotationHistory, action: AnnotationHistoryAction): AnnotationHistory {
+  switch (action.type) {
+    case 'commit':
+      return { present: action.snapshot, past: [...state.past, state.present], future: [] }
+    case 'select':
+      if (state.present.selectedAnnotationId === action.id) return state
+      return { ...state, present: { ...state.present, selectedAnnotationId: action.id } }
+    case 'undo': {
+      if (!state.past.length) return state
+      const present = state.past[state.past.length - 1]
+      return { present, past: state.past.slice(0, -1), future: [...state.future, state.present] }
+    }
+    case 'redo': {
+      if (!state.future.length) return state
+      const present = state.future[state.future.length - 1]
+      return { present, past: [...state.past, state.present], future: state.future.slice(0, -1) }
+    }
+    case 'reset':
+      return initialAnnotationHistory
+  }
 }
 
 const supportedMimeTypes = new Set(['image/png', 'image/jpeg'])
@@ -27,9 +73,34 @@ export function Workspace() {
   const [loadedImage, setLoadedImage] = useState<LoadedImage | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [annotations, setAnnotations] = useState<Annotation[]>([])
-  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null)
+  const [annotationHistory, dispatchAnnotationHistory] = useReducer(annotationHistoryReducer, initialAnnotationHistory)
+  const { annotations, selectedAnnotationId } = annotationHistory.present
   const [activeLabel, setActiveLabel] = useState<AnnotationLabel>('Scratch')
+
+  useEffect(() => {
+    function handleAnnotationShortcuts(event: KeyboardEvent) {
+      if (isEditableTarget(event.target)) return
+
+      const hasModifier = event.metaKey || event.ctrlKey
+      if (hasModifier && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        dispatchAnnotationHistory({ type: event.shiftKey ? 'redo' : 'undo' })
+        return
+      }
+      if (hasModifier && event.key.toLowerCase() === 'y') {
+        event.preventDefault()
+        dispatchAnnotationHistory({ type: 'redo' })
+        return
+      }
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedAnnotationId) {
+        event.preventDefault()
+        handleDeleteSelectedAnnotation()
+      }
+    }
+
+    window.addEventListener('keydown', handleAnnotationShortcuts)
+    return () => window.removeEventListener('keydown', handleAnnotationShortcuts)
+  }, [annotations, selectedAnnotationId])
 
   useEffect(() => () => {
     loadRequestRef.current += 1
@@ -63,8 +134,7 @@ export function Workspace() {
       URL.revokeObjectURL(objectUrl)
       activeObjectUrlRef.current = null
       setLoadedImage({ requestId, element: image, filename: file.name })
-      setAnnotations([])
-      setSelectedAnnotationId(null)
+      dispatchAnnotationHistory({ type: 'reset' })
       setIsLoading(false)
     }
     image.onerror = () => {
@@ -82,8 +152,7 @@ export function Workspace() {
     if (activeObjectUrlRef.current) URL.revokeObjectURL(activeObjectUrlRef.current)
     activeObjectUrlRef.current = null
     setLoadedImage(null)
-    setAnnotations([])
-    setSelectedAnnotationId(null)
+    dispatchAnnotationHistory({ type: 'reset' })
     setIsLoading(false)
     setError(null)
   }
@@ -94,14 +163,37 @@ export function Workspace() {
       ...bounds,
       label: activeLabel,
     }
-    setAnnotations((current) => [...current, annotation])
-    setSelectedAnnotationId(annotation.id)
+    dispatchAnnotationHistory({
+      type: 'commit',
+      snapshot: {
+        annotations: [...annotations, annotation],
+        selectedAnnotationId: annotation.id,
+      },
+    })
   }
 
   function handleDeleteSelectedAnnotation() {
     if (!selectedAnnotationId) return
-    setAnnotations((current) => current.filter((annotation) => annotation.id !== selectedAnnotationId))
-    setSelectedAnnotationId(null)
+    dispatchAnnotationHistory({
+      type: 'commit',
+      snapshot: {
+        annotations: annotations.filter((annotation) => annotation.id !== selectedAnnotationId),
+        selectedAnnotationId: null,
+      },
+    })
+  }
+
+  function handleUpdateAnnotation(id: string, bounds: AnnotationBounds) {
+    const current = annotations.find((annotation) => annotation.id === id)
+    if (!current || sameBounds(current, bounds)) return
+
+    dispatchAnnotationHistory({
+      type: 'commit',
+      snapshot: {
+        annotations: annotations.map((annotation) => annotation.id === id ? { ...annotation, ...bounds } : annotation),
+        selectedAnnotationId: id,
+      },
+    })
   }
 
   return (
@@ -163,7 +255,8 @@ export function Workspace() {
             selectedAnnotationId={selectedAnnotationId}
             activeLabel={activeLabel}
             onCreateAnnotation={handleCreateAnnotation}
-            onSelectAnnotation={setSelectedAnnotationId}
+            onUpdateAnnotation={handleUpdateAnnotation}
+            onSelectAnnotation={(id) => dispatchAnnotationHistory({ type: 'select', id })}
           />
         ) : (
           <div className="canvas-empty" aria-live="polite">
@@ -181,12 +274,25 @@ export function Workspace() {
           selectedAnnotationId={selectedAnnotationId}
           activeLabel={activeLabel}
           onLabelChange={setActiveLabel}
-          onSelect={setSelectedAnnotationId}
+          onSelect={(id) => dispatchAnnotationHistory({ type: 'select', id })}
           onDeleteSelected={handleDeleteSelectedAnnotation}
+          onUndo={() => dispatchAnnotationHistory({ type: 'undo' })}
+          onRedo={() => dispatchAnnotationHistory({ type: 'redo' })}
+          canUndo={annotationHistory.past.length > 0}
+          canRedo={annotationHistory.future.length > 0}
         />
       )}
     </section>
   )
+}
+
+function sameBounds(left: AnnotationBounds, right: AnnotationBounds) {
+  return left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height
+}
+
+function isEditableTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false
+  return target.isContentEditable || Boolean(target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"]'))
 }
 
 function createAnnotationId() {

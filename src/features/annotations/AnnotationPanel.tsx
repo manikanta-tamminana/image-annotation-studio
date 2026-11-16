@@ -8,6 +8,10 @@ type AnnotationPanelProps = {
   onLabelChange: (label: AnnotationLabel) => void
   onSelect: (id: string) => void
   onDeleteSelected: () => void
+  onUndo: () => void
+  onRedo: () => void
+  canUndo: boolean
+  canRedo: boolean
 }
 
 export function AnnotationPanel({
@@ -17,6 +21,10 @@ export function AnnotationPanel({
   onLabelChange,
   onSelect,
   onDeleteSelected,
+  onUndo,
+  onRedo,
+  canUndo,
+  canRedo,
 }: AnnotationPanelProps) {
   return (
     <section className="annotation-panel" aria-labelledby="annotation-panel-title">
@@ -26,6 +34,8 @@ export function AnnotationPanel({
           <p>{annotations.length} {annotations.length === 1 ? 'box' : 'boxes'}</p>
         </div>
         <div className="annotation-panel-actions">
+          <Button variant="outlined" size="small" onClick={onUndo} disabled={!canUndo}>Undo</Button>
+          <Button variant="outlined" size="small" onClick={onRedo} disabled={!canRedo}>Redo</Button>
           <label className="label-picker">
             <span>New box label</span>
             <select
