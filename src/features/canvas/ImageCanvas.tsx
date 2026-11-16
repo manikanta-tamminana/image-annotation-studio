@@ -53,10 +53,12 @@ export function ImageCanvas({
   const [zoom, setZoom] = useState(1)
   const zoomRef = useRef(zoom)
   const onSelectAnnotationRef = useRef(onSelectAnnotation)
+  const interactionRef = useRef({ annotations, selectedAnnotationId, onUpdateAnnotation, imageWidth: image.naturalWidth, imageHeight: image.naturalHeight })
 
   useEffect(() => {
     onSelectAnnotationRef.current = onSelectAnnotation
-  }, [onSelectAnnotation])
+    interactionRef.current = { annotations, selectedAnnotationId, onUpdateAnnotation, imageWidth: image.naturalWidth, imageHeight: image.naturalHeight }
+  }, [annotations, image.naturalHeight, image.naturalWidth, onSelectAnnotation, onUpdateAnnotation, selectedAnnotationId])
 
   const fitSize = fitImageSize(image.naturalWidth, image.naturalHeight, viewportSize)
   const canvasSize = { width: fitSize.width * zoom, height: fitSize.height * zoom }
@@ -191,7 +193,8 @@ export function ImageCanvas({
         return
       }
       if (event.target === canvasRef.current && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-        const selected = annotations.find((annotation) => annotation.id === selectedAnnotationId)
+        const { annotations: currentAnnotations, selectedAnnotationId: currentSelection, onUpdateAnnotation: update, imageWidth, imageHeight } = interactionRef.current
+        const selected = currentAnnotations.find((annotation) => annotation.id === currentSelection)
         if (!selected) return
         event.preventDefault()
         const step = event.shiftKey ? 10 : 1
@@ -199,12 +202,12 @@ export function ImageCanvas({
           x: event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
           y: event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0,
         }
-        onUpdateAnnotation(selected.id, moveBounds(
+        update(selected.id, moveBounds(
           boundsOf(selected),
           { x: selected.x, y: selected.y },
           { x: selected.x + delta.x, y: selected.y + delta.y },
-          image.naturalWidth,
-          image.naturalHeight,
+          imageWidth,
+          imageHeight,
         ))
       }
     }
@@ -226,7 +229,7 @@ export function ImageCanvas({
       window.removeEventListener('keyup', handleKeyUp)
       window.removeEventListener('blur', handleWindowBlur)
     }
-  }, [annotations, image.naturalHeight, image.naturalWidth, onUpdateAnnotation, selectedAnnotationId])
+  }, [])
 
   function cancelActiveInteraction() {
     const activeDrag = dragRef.current
