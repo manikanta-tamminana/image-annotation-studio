@@ -9,6 +9,13 @@ export type AnnotationWrite = {
 }
 
 export type ImageDimensions = { width: number; height: number }
+export type ProjectAnnotationClass = { id: string; name: string; archivedAt?: string | null }
+
+export const LEGACY_ANNOTATION_CLASSES = [
+  { label: 'Scratch', color: '#e27636' },
+  { label: 'Crack', color: '#bd4e71' },
+  { label: 'Defect', color: '#277ca8' },
+] as const
 
 export class AnnotationValidationError extends Error {
   readonly code = 'VALIDATION_ERROR'
@@ -20,6 +27,43 @@ export class AnnotationValidationError extends Error {
     super(message)
     this.name = 'AnnotationValidationError'
   }
+}
+
+export function validateSourceSha256(value: unknown): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{64}$/.test(value)) {
+    throw new AnnotationValidationError(
+      'Source checksum must be a 64-character lowercase SHA-256 hex digest.',
+      'sourceSha256',
+    )
+  }
+  return value
+}
+
+/** Map an existing frontend label to a stable, active class ID in the same project. */
+export function mapLegacyLabelToClassId(
+  value: unknown,
+  projectClasses: readonly ProjectAnnotationClass[],
+  path = 'label',
+): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new AnnotationValidationError('Legacy label must be a non-empty string.', path)
+  }
+
+  const label = value.trim().toLowerCase()
+  const matchingClass = projectClasses.find((annotationClass) => (
+    !annotationClass.archivedAt
+    && annotationClass.name.trim().toLowerCase() === label
+  ))
+  if (!matchingClass) {
+    throw new AnnotationValidationError(
+      'Legacy label has no matching active project class; map it explicitly before importing.',
+      path,
+    )
+  }
+  if (!matchingClass.id.trim()) {
+    throw new AnnotationValidationError('Project class ID must be non-empty.', path)
+  }
+  return matchingClass.id
 }
 
 /**

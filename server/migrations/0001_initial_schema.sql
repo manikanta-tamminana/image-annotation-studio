@@ -1,5 +1,3 @@
-BEGIN;
-
 CREATE TABLE users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   display_name text NOT NULL CHECK (length(trim(display_name)) BETWEEN 1 AND 120),
@@ -127,5 +125,3 @@ CREATE TABLE annotations (
     REFERENCES annotation_classes (id, project_id) ON DELETE RESTRICT
 );
 CREATE INDEX annotations_class_id_idx ON annotations (class_id);
-
-COMMIT;

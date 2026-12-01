@@ -1,0 +1,105 @@
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify'
+import type { DatabaseHealth } from './database/connection.js'
+
+type AppOptions = {
+  database: DatabaseHealth | null
+  logger?: boolean
+}
+
+type ApiProblem = {
+  type: 'about:blank'
+  title: string
+  status: number
+  code: string
+  detail: string
+  requestId: string
+}
+
+export function buildApp(options: AppOptions): FastifyInstance {
+  const app = Fastify({
+    logger: options.logger === false ? false : {
+      level: 'info',
+      redact: ['req.headers.authorization', 'req.headers.cookie'],
+    },
+    trustProxy: false,
+    bodyLimit: 1_048_576,
+    routerOptions: { maxParamLength: 200 },
+  })
+
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('x-content-type-options', 'nosniff')
+    reply.header('x-frame-options', 'DENY')
+    reply.header('referrer-policy', 'no-referrer')
+    reply.header('cache-control', 'no-store')
+    return payload
+  })
+
+  app.get('/api/v1/health/live', async () => ({ status: 'ok' }))
+
+  app.get('/api/v1/health/ready', async (request, reply) => {
+    if (!options.database) {
+      return sendProblem(reply, request.id, 503, 'DEPENDENCY_UNAVAILABLE', 'Service unavailable', 'Database is not configured.')
+    }
+
+    try {
+      await options.database.check()
+      return { status: 'ready' }
+    } catch (error) {
+      request.log.error({ err: error }, 'Readiness check failed')
+      return sendProblem(reply, request.id, 503, 'DEPENDENCY_UNAVAILABLE', 'Service unavailable', 'A required service is unavailable.')
+    }
+  })
+
+  app.setNotFoundHandler((request, reply) => sendProblem(
+    reply,
+    request.id,
+    404,
+    'NOT_FOUND',
+    'Not found',
+    'The requested endpoint does not exist.',
+  ))
+
+  app.setErrorHandler((error, request, reply) => {
+    request.log.error({ err: error }, 'Request failed')
+    const status = clientErrorStatus(error) ?? 500
+    return sendProblem(
+      reply,
+      request.id,
+      status,
+      status === 500 ? 'INTERNAL_ERROR' : 'INVALID_REQUEST',
+      status === 500 ? 'Internal server error' : 'Invalid request',
+      'The request could not be completed.',
+    )
+  })
+
+  if (options.database) {
+    app.addHook('onClose', async () => options.database?.close())
+  }
+
+  return app
+}
+
+function sendProblem(
+  reply: FastifyReply,
+  requestId: string,
+  status: number,
+  code: string,
+  title: string,
+  detail: string,
+) {
+  const problem: ApiProblem = {
+    type: 'about:blank',
+    title,
+    status,
+    code,
+    detail,
+    requestId,
+  }
+  return reply.code(status).type('application/problem+json').send(problem)
+}
+
+function clientErrorStatus(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null || !('statusCode' in error)) return null
+  const status = error.statusCode
+  return typeof status === 'number' && status >= 400 && status < 500 ? status : null
+}

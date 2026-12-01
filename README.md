@@ -22,7 +22,8 @@ Screenshots are not included yet. Add captures from the verified desktop and mob
 - Vite 8
 - Material UI 9
 - Tailwind CSS 4
-- Vitest, Testing Library, jsdom, and fake-indexeddb for automated tests
+- Vitest, Testing Library, jsdom, and fake-indexeddb for frontend tests
+- Fastify 5, PostgreSQL (`pg`), and Zod for the separate backend foundation
 
 ## Project structure
 
@@ -33,6 +34,13 @@ src/
   features/canvas/            Canvas rendering and box geometry
   features/persistence/       IndexedDB session storage
   features/workspace/         Image workflow, state, and annotation history
+server/
+  src/app.ts                  Fastify liveness/readiness routes
+  src/config/                 Environment validation
+  src/database/               PostgreSQL pool and migration runner
+  src/domain/                 Annotation request validation and legacy class mapping
+  migrations/                 PostgreSQL schema history
+  tests/                      Unit and disposable database checks
 ```
 
 `Workspace` coordinates image loading, annotation history, import/export, and persistence. `ImageCanvas` renders image-pixel annotations and maps pointer input back to natural image dimensions. `annotationJson` validates annotation files, while `sessionDatabase` stores the active image Blob and session records in IndexedDB.
@@ -79,11 +87,37 @@ Import validates the schema version, image metadata, unique IDs, supported label
 
 The app stores one active image Blob and its session metadata in IndexedDB. It attempts to restore the saved image and annotations when the app opens in the same browser profile. Edits are saved automatically after a short delay, and **Save session** saves immediately. **Clear session** removes saved data while leaving the current workspace open; **Clear image** removes both the current image and saved session. This is browser-local storage, not a server backup or cross-device sync. Browser storage may be cleared by the user or browser.
 
+## Backend foundation
+
+A separate TypeScript API package lives in `server/`. It currently implements only:
+
+- `GET /api/v1/health/live` — process liveness.
+- `GET /api/v1/health/ready` — PostgreSQL and initial-schema readiness.
+
+The server is not connected to the browser workspace. Project, dataset, authentication, image upload, annotation persistence, review, and server export endpoints are not implemented.
+
+```sh
+npm --prefix server install
+npm --prefix server run typecheck
+npm --prefix server test
+npm --prefix server run build
+```
+
+For a local server-backed health check, set `DATABASE_URL` to a disposable PostgreSQL database, build the server, apply migrations, then start it:
+
+```sh
+DATABASE_URL="postgresql://user:password@localhost/image_annotation" npm --prefix server run build
+DATABASE_URL="postgresql://user:password@localhost/image_annotation" npm --prefix server run migrate
+DATABASE_URL="postgresql://user:password@localhost/image_annotation" npm --prefix server start
+```
+
+`NODE_ENV=production` requires `DATABASE_URL`. `HOST` defaults to `127.0.0.1`, `PORT` to `4000`, and `DATABASE_POOL_MAX` to `10` (maximum `50`). Set `HOST=0.0.0.0` only when a container or deployment platform requires it, and apply appropriate network controls. Never commit real database credentials. The migration runner serializes concurrent runs and records migration checksums; changing an already-applied migration is rejected. The schema has been verified against PostgreSQL 17, but other server versions are not yet tested.
+
 ## Deployment
 
-The app builds to the static `dist/` directory with `npm run build`. It has no backend or environment variables.
+The browser app builds to static `dist/` with `npm run build`. The API is a separate Node service under `server/`; production deployment is not configured. Frontend static hosting instructions below apply only to the browser app.
 
-To deploy on Vercel:
+To deploy only the browser app on Vercel:
 
 1. Push the project to a GitHub repository and import that repository into Vercel.
 2. Select the Vite framework preset. Use `npm run build` as the build command and `dist` as the output directory. Vercel can also detect these settings from the Vite project. See [Vercel build configuration](https://vercel.com/docs/builds/configure-a-build).
