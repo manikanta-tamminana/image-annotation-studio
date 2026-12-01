@@ -1,8 +1,11 @@
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify'
 import type { DatabaseHealth } from './database/connection.js'
+import { registerAnnotationRoutes, type AnnotationRouteDependencies } from './routes/annotationRoutes.js'
 
 type AppOptions = {
   database: DatabaseHealth | null
+  /** Business routes are mounted only when a trusted authentication adapter is supplied. */
+  annotationRoutes?: AnnotationRouteDependencies
   logger?: boolean
 }
 
@@ -75,6 +78,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
   if (options.database) {
     app.addHook('onClose', async () => options.database?.close())
   }
+
+  if (options.annotationRoutes) registerAnnotationRoutes(app, options.annotationRoutes)
 
   return app
 }
