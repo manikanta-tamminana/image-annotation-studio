@@ -36,10 +36,14 @@ export function createDatabaseConnection(
 ): DatabaseHealth | null {
   if (!environment.DATABASE_URL) return null
   const pool = createPostgresPool(environment, logger)
+  return createDatabaseHealth(pool)
+}
+
+export function createDatabaseHealth(pool: pg.Pool): DatabaseHealth {
   return {
     async check() {
-      // Require the initial migration to be applied before declaring the API ready.
-      await pool.query('SELECT 1 FROM users LIMIT 0')
+      // Require session and identity schema before declaring configured auth routes ready.
+      await pool.query('SELECT 1 FROM user_sessions LIMIT 0')
     },
     close: () => pool.end(),
   }

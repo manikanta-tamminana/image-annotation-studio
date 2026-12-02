@@ -24,4 +24,42 @@ describe('parseEnvironment', () => {
     expect(() => parseEnvironment({ PORT: '70000' })).toThrow('PORT')
     expect(() => parseEnvironment({ DATABASE_POOL_MAX: '0' })).toThrow('DATABASE_POOL_MAX')
   })
+
+  it('requires the complete OIDC set if any OIDC setting is supplied', () => {
+    expect(() => parseEnvironment({ OIDC_CLIENT_ID: 'client' })).toThrow('PUBLIC_ORIGIN is required with OIDC configuration')
+  })
+
+  it('validates same-origin callback settings and a 256-bit state encryption key', () => {
+    const oidc = {
+      DATABASE_URL: 'postgresql://localhost/image_annotation',
+      PUBLIC_ORIGIN: 'http://localhost:4000',
+      OIDC_ISSUER_URL: 'https://issuer.example.test',
+      OIDC_CLIENT_ID: 'studio-client',
+      OIDC_CLIENT_SECRET: 'secret-value',
+      OIDC_REDIRECT_URI: 'http://localhost:4000/api/v1/auth/callback',
+      OIDC_STATE_ENCRYPTION_KEY: 'a'.repeat(64),
+    }
+    expect(parseEnvironment(oidc)).toMatchObject(oidc)
+    expect(() => parseEnvironment({ ...oidc, OIDC_REDIRECT_URI: 'http://attacker.example.test/callback' }))
+      .toThrow('OIDC_REDIRECT_URI must be a path on PUBLIC_ORIGIN')
+    expect(() => parseEnvironment({ ...oidc, OIDC_REDIRECT_URI: 'http://localhost:4000/other/callback' }))
+      .toThrow('OIDC_REDIRECT_URI must use the implemented /api/v1/auth/callback path')
+    expect(() => parseEnvironment({ ...oidc, OIDC_STATE_ENCRYPTION_KEY: 'weak-secret' }))
+      .toThrow('OIDC_STATE_ENCRYPTION_KEY')
+  })
+
+  it('requires secure OIDC configuration in production', () => {
+    expect(() => parseEnvironment({ NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/db' }))
+      .toThrow('PUBLIC_ORIGIN is required with OIDC configuration')
+    expect(() => parseEnvironment({
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://localhost/db',
+      PUBLIC_ORIGIN: 'http://localhost:4000',
+      OIDC_ISSUER_URL: 'https://issuer.example.test',
+      OIDC_CLIENT_ID: 'studio-client',
+      OIDC_CLIENT_SECRET: 'secret-value',
+      OIDC_REDIRECT_URI: 'http://localhost:4000/api/v1/auth/callback',
+      OIDC_STATE_ENCRYPTION_KEY: 'a'.repeat(64),
+    })).toThrow('PUBLIC_ORIGIN must use HTTPS in production')
+  })
 })

@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify'
 import type { DatabaseHealth } from './database/connection.js'
 import { registerAnnotationRoutes, type AnnotationRouteDependencies } from './routes/annotationRoutes.js'
 import { registerSessionRoutes, type SessionRouteDependencies } from './routes/sessionRoutes.js'
+import { registerOidcRoutes, type OidcRouteDependencies } from './routes/oidcRoutes.js'
 
 type AppOptions = {
   database: DatabaseHealth | null
@@ -9,6 +10,8 @@ type AppOptions = {
   annotationRoutes?: AnnotationRouteDependencies
   /** Session routes are mounted only when a trusted cookie/session adapter is supplied. */
   sessionRoutes?: SessionRouteDependencies
+  /** OIDC routes are mounted only when fully validated provider configuration is present. */
+  oidcRoutes?: OidcRouteDependencies
   logger?: boolean
 }
 
@@ -25,7 +28,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   const app = Fastify({
     logger: options.logger === false ? false : {
       level: 'info',
-      redact: ['req.headers.authorization', 'req.headers.cookie'],
+      redact: ['req.headers.authorization', 'req.headers.cookie', 'req.url'],
     },
     trustProxy: false,
     bodyLimit: 1_048_576,
@@ -84,6 +87,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   if (options.annotationRoutes) registerAnnotationRoutes(app, options.annotationRoutes)
   if (options.sessionRoutes) registerSessionRoutes(app, options.sessionRoutes)
+  if (options.oidcRoutes) registerOidcRoutes(app, options.oidcRoutes)
 
   return app
 }

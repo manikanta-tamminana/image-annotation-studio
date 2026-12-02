@@ -6,11 +6,12 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "start": "node dist/main.js",
-    "migrate": "node dist/database/migrate.js"
+    "start": "node --env-file-if-exists=.env dist/main.js",
+    "migrate": "node --env-file-if-exists=.env dist/database/migrate.js"
   },
   "dependencies": {
     "fastify": "^5.12.8",
+    "openid-client": "^6.9.1",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },

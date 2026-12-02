@@ -35,7 +35,7 @@ src/
   features/persistence/       IndexedDB session storage
   features/workspace/         Image workflow, state, and annotation history
 server/
-  src/app.ts                  Fastify liveness/readiness routes
+  src/app.ts                  Fastify health and conditionally mounted routes
   src/config/                 Environment validation
   src/database/               PostgreSQL pool and migration runner
   src/domain/                 Annotation request validation and legacy class mapping
@@ -89,12 +89,14 @@ The app stores one active image Blob and its session metadata in IndexedDB. It a
 
 ## Backend foundation
 
-A separate TypeScript API package lives in `server/`. It currently implements only:
+A separate TypeScript API package lives in `server/`. Health routes are always available:
 
 - `GET /api/v1/health/live` — process liveness.
-- `GET /api/v1/health/ready` — PostgreSQL and initial-schema readiness.
+- `GET /api/v1/health/ready` — PostgreSQL and the user-session schema readiness.
 
-The server is not connected to the browser workspace. Project, dataset, authentication, image upload, annotation persistence, review, and server export endpoints are not implemented.
+When PostgreSQL migrations and the complete OIDC configuration are present, the API also mounts OIDC login/callback, session/logout, and authenticated image annotation snapshot routes. Annotation writes are workspace scoped, use `expectedRevision`, compare `sourceSha256` against the image digest, and require the configured Origin plus `x-csrf-token`. The browser workspace is not yet connected to these routes.
+
+Project, dataset, image upload/storage, class management, review, and server export endpoints are not implemented. Since upload-time image hashing is not present, annotation persistence routes require pre-populated image records and should not yet be used as a complete production annotation workflow.
 
 ```sh
 npm --prefix server install
@@ -103,7 +105,7 @@ npm --prefix server test
 npm --prefix server run build
 ```
 
-For a local server-backed health check, set `DATABASE_URL` to a disposable PostgreSQL database, build the server, apply migrations, then start it:
+For a local health-only server, set `DATABASE_URL` to a disposable PostgreSQL database, build the server, apply migrations, then start it:
 
 ```sh
 DATABASE_URL="postgresql://user:password@localhost/image_annotation" npm --prefix server run build
@@ -111,7 +113,7 @@ DATABASE_URL="postgresql://user:password@localhost/image_annotation" npm --prefi
 DATABASE_URL="postgresql://user:password@localhost/image_annotation" npm --prefix server start
 ```
 
-`NODE_ENV=production` requires `DATABASE_URL`. `HOST` defaults to `127.0.0.1`, `PORT` to `4000`, and `DATABASE_POOL_MAX` to `10` (maximum `50`). Set `HOST=0.0.0.0` only when a container or deployment platform requires it, and apply appropriate network controls. Never commit real database credentials. The migration runner serializes concurrent runs and records migration checksums; changing an already-applied migration is rejected. The schema has been verified against PostgreSQL 17, but other server versions are not yet tested.
+To use authenticated routes locally, create `server/.env` from `server/.env.example`; set the actual issuer/client values, secret, database, and a generated encryption key. Register `http://localhost:5173/api/v1/auth/callback` with the provider and keep `PUBLIC_ORIGIN=http://localhost:5173` so Vite's same-origin `/api` proxy works. The server scripts load `server/.env` when present. The issuer and production origin must use HTTPS; the callback must share the public origin. Use a unique 32-byte key from `openssl rand -hex 32` for `OIDC_STATE_ENCRYPTION_KEY`, and keep the client secret and database credentials private. `NODE_ENV=production` requires PostgreSQL and the complete OIDC configuration. `HOST` defaults to `127.0.0.1`, `PORT` to `4000`, and `DATABASE_POOL_MAX` to `10` (maximum `50`). Set `HOST=0.0.0.0` only when a container or deployment platform requires it, and apply appropriate network controls. The migration runner serializes concurrent runs and records migration checksums; changing an already-applied migration is rejected. The schema has been verified against PostgreSQL 17, but other server versions are not yet tested.
 
 ## Deployment
 

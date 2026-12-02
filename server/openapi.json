@@ -3,7 +3,7 @@
   "info": {
     "title": "Image Annotation API",
     "version": "1.0.0",
-    "description": "Implemented health routes only. Business routes in the private API contract are proposals and are not available in this server build."
+    "description": "Health routes are always available. OIDC, session, and annotation routes are mounted only when the database schema and complete OIDC environment are configured."
   },
   "servers": [{ "url": "/api/v1" }],
   "paths": {
@@ -15,11 +15,7 @@
         "responses": {
           "200": {
             "description": "Process is alive",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/HealthStatus" }
-              }
-            }
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HealthStatus" } } }
           }
         }
       }
@@ -27,30 +23,147 @@
     "/health/ready": {
       "get": {
         "operationId": "getReadiness",
-        "summary": "Check whether required database schema is reachable",
+        "summary": "Check whether the database and session schema are reachable",
         "security": [],
         "responses": {
           "200": {
-            "description": "PostgreSQL is reachable and the initial schema is present",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/HealthStatus" }
-              }
-            }
+            "description": "PostgreSQL and the latest required user-session schema are present",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HealthStatus" } } }
           },
           "503": {
             "description": "Database is not configured or not ready",
-            "content": {
-              "application/problem+json": {
-                "schema": { "$ref": "#/components/schemas/Problem" }
-              }
-            }
+            "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
           }
+        }
+      }
+    },
+    "/auth/login": {
+      "get": {
+        "operationId": "startOidcLogin",
+        "summary": "Start the configured OpenID Connect authorization-code flow",
+        "security": [],
+        "responses": {
+          "302": {
+            "description": "Redirect to the configured identity provider and set a short-lived encrypted OIDC transaction cookie",
+            "headers": {
+              "Location": { "schema": { "type": "string", "format": "uri" } },
+              "Set-Cookie": { "schema": { "type": "string" } }
+            }
+          },
+          "503": { "$ref": "#/components/responses/ServiceUnavailable" }
+        }
+      }
+    },
+    "/auth/callback": {
+      "get": {
+        "operationId": "completeOidcLogin",
+        "summary": "Validate the OIDC callback and establish an application session",
+        "security": [],
+        "parameters": [
+          { "name": "code", "in": "query", "required": false, "schema": { "type": "string" } },
+          { "name": "state", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "error", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "303": {
+            "description": "Redirect to PUBLIC_ORIGIN and set HttpOnly session, CSRF, and cleared OIDC flow cookies",
+            "headers": {
+              "Location": { "schema": { "type": "string", "format": "uri" } },
+              "Set-Cookie": { "schema": { "type": "array", "items": { "type": "string" } } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/session": {
+      "get": {
+        "operationId": "getCurrentSession",
+        "summary": "Return the authenticated user and workspace memberships",
+        "security": [{ "sessionCookie": [] }],
+        "responses": {
+          "200": {
+            "description": "Current authenticated profile",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionProfile" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/session/logout": {
+      "post": {
+        "operationId": "logoutCurrentSession",
+        "summary": "Revoke the current session and clear its cookies",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [
+          { "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }
+        ],
+        "responses": {
+          "204": { "description": "Session revoked and cookies cleared" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" }
+        }
+      }
+    },
+    "/images/{imageId}/annotations": {
+      "parameters": [
+        { "name": "imageId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+      ],
+      "get": {
+        "operationId": "getImageAnnotations",
+        "summary": "Read the current annotation snapshot for a workspace image",
+        "security": [{ "sessionCookie": [] }],
+        "responses": {
+          "200": {
+            "description": "Current revision and annotation snapshot",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AnnotationSnapshot" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      },
+      "put": {
+        "operationId": "replaceImageAnnotations",
+        "summary": "Atomically replace an image annotation snapshot",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [
+          { "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AnnotationReplacement" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored annotation snapshot with incremented revision",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AnnotationSnapshot" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/UnprocessableEntity" }
         }
       }
     }
   },
   "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-ias_session",
+        "description": "In development over HTTP the cookie name is ias_session."
+      },
+      "csrfHeader": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-csrf-token",
+        "description": "Must match the browser-readable ias_csrf or __Host-ias_csrf cookie and the active session's CSRF digest. Exact Origin is also required."
+      }
+    },
     "schemas": {
       "HealthStatus": {
         "type": "object",
@@ -60,7 +173,6 @@
       },
       "Problem": {
         "type": "object",
-        "additionalProperties": false,
         "required": ["type", "title", "status", "code", "detail", "requestId"],
         "properties": {
           "type": { "type": "string", "const": "about:blank" },
@@ -68,8 +180,98 @@
           "status": { "type": "integer" },
           "code": { "type": "string" },
           "detail": { "type": "string" },
-          "requestId": { "type": "string" }
+          "requestId": { "type": "string" },
+          "currentRevision": { "type": "integer", "minimum": 0 },
+          "errors": { "type": "array", "items": { "$ref": "#/components/schemas/FieldError" } }
         }
+      },
+      "FieldError": {
+        "type": "object",
+        "required": ["path", "message"],
+        "properties": { "path": { "type": "string" }, "message": { "type": "string" } }
+      },
+      "SessionProfile": {
+        "type": "object",
+        "required": ["userId", "displayName", "memberships", "expiresAt"],
+        "properties": {
+          "userId": { "type": "string", "format": "uuid" },
+          "displayName": { "type": "string" },
+          "memberships": { "type": "array", "items": { "$ref": "#/components/schemas/WorkspaceMembership" } },
+          "expiresAt": { "type": ["string", "null"], "format": "date-time" }
+        }
+      },
+      "WorkspaceMembership": {
+        "type": "object",
+        "required": ["workspaceId", "workspaceName", "role"],
+        "properties": {
+          "workspaceId": { "type": "string", "format": "uuid" },
+          "workspaceName": { "type": "string" },
+          "role": { "type": "string", "enum": ["owner", "admin", "annotator", "reviewer"] }
+        }
+      },
+      "Annotation": {
+        "type": "object",
+        "description": "Unknown properties are ignored by the API and are not persisted.",
+        "additionalProperties": true,
+        "required": ["id", "classId", "x", "y", "width", "height"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "classId": { "type": "string", "format": "uuid" },
+          "x": { "type": "number", "minimum": 0 },
+          "y": { "type": "number", "minimum": 0 },
+          "width": { "type": "number", "exclusiveMinimum": 0 },
+          "height": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      },
+      "AnnotationSnapshot": {
+        "type": "object",
+        "required": ["imageId", "revision", "annotations"],
+        "properties": {
+          "imageId": { "type": "string", "format": "uuid" },
+          "revision": { "type": "integer", "minimum": 0 },
+          "annotations": { "type": "array", "items": { "$ref": "#/components/schemas/Annotation" } }
+        }
+      },
+      "AnnotationReplacement": {
+        "type": "object",
+        "description": "Unknown properties are ignored by the API.",
+        "additionalProperties": true,
+        "required": ["expectedRevision", "sourceSha256", "annotations"],
+        "properties": {
+          "expectedRevision": { "type": "integer", "minimum": 0 },
+          "sourceSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "annotations": { "type": "array", "items": { "$ref": "#/components/schemas/Annotation" } }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Invalid or expired authentication response",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      },
+      "Unauthorized": {
+        "description": "Authentication is required or sign-in failed",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      },
+      "Forbidden": {
+        "description": "Workspace role or origin/CSRF policy denies the request",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      },
+      "NotFound": {
+        "description": "Resource does not exist or is outside the current user's workspace",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      },
+      "Conflict": {
+        "description": "Revision or source-image digest conflict; the local draft must be preserved",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      },
+      "UnprocessableEntity": {
+        "description": "Annotation payload validation failed",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
+      },
+      "ServiceUnavailable": {
+        "description": "The configured OIDC provider is unavailable",
+        "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } } }
       }
     }
   }

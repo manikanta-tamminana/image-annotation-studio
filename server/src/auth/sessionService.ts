@@ -169,6 +169,27 @@ export function buildClearedSessionCookie(secure: boolean): string {
   return `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureAttribute}`
 }
 
+/** Browser-readable CSRF cookie; its value must also be sent in `x-csrf-token`. */
+export function buildCsrfCookie(
+  csrfToken: string,
+  options: { secure: boolean; maxAgeSeconds?: number },
+): string {
+  if (!OPAQUE_TOKEN_PATTERN.test(csrfToken)) throw new AnnotationValidationError('Invalid CSRF token.', 'csrfToken')
+  const maxAgeSeconds = options.maxAgeSeconds ?? DEFAULT_TTL_SECONDS
+  if (!Number.isSafeInteger(maxAgeSeconds) || maxAgeSeconds < 0 || maxAgeSeconds > MAX_TTL_SECONDS) {
+    throw new AnnotationValidationError('Invalid CSRF cookie max age.', 'maxAgeSeconds')
+  }
+  const name = options.secure ? '__Host-ias_csrf' : 'ias_csrf'
+  const secure = options.secure ? '; Secure' : ''
+  return `${name}=${csrfToken}; Path=/; SameSite=Strict; Max-Age=${maxAgeSeconds}${secure}`
+}
+
+export function buildClearedCsrfCookie(secure: boolean): string {
+  const name = secure ? '__Host-ias_csrf' : 'ias_csrf'
+  const secureAttribute = secure ? '; Secure' : ''
+  return `${name}=; Path=/; SameSite=Strict; Max-Age=0${secureAttribute}`
+}
+
 /** Reject ambiguous duplicate cookies and tokens with non-base64url characters. */
 export function readSessionCookie(cookieHeader: string | undefined, secure: boolean): string | null {
   if (!cookieHeader) return null

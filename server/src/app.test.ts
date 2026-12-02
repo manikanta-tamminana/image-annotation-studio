@@ -5,6 +5,10 @@ import { AnnotationServiceError } from './domain/annotationService.js'
 import { AnnotationValidationError } from './domain/annotationValidation.js'
 import type { AnnotationRouteDependencies } from './routes/annotationRoutes.js'
 import type { SessionRouteDependencies } from './routes/sessionRoutes.js'
+import type { OidcRouteDependencies } from './routes/oidcRoutes.js'
+import type { Pool } from 'pg'
+import type { OidcProvider } from './auth/openIdProvider.js'
+import { readOidcFlowCookie } from './auth/oidcStateCookie.js'
 
 describe('health API', () => {
   let closeApp: (() => Promise<void>) | undefined
@@ -250,8 +254,11 @@ describe('optional session routes', () => {
     })
 
     expect(response.statusCode).toBe(204)
-    expect(response.headers['set-cookie']).toContain('__Host-ias_session=')
-    expect(response.headers['set-cookie']).toContain('Max-Age=0')
+    expect(response.headers['set-cookie']).toEqual(expect.arrayContaining([
+      expect.stringContaining('__Host-ias_session='),
+      expect.stringContaining('__Host-ias_csrf=;'),
+    ]))
+    expect((response.headers['set-cookie'] as string[]).every((cookie) => cookie.includes('Max-Age=0'))).toBe(true)
     expect(dependencies.service.revoke).toHaveBeenCalledOnce()
   })
 
@@ -287,5 +294,113 @@ function sessionDependencies(): SessionRouteDependencies {
       })),
       revoke: vi.fn(async () => undefined),
     },
+  }
+}
+
+describe('optional OpenID Connect routes', () => {
+  let closeApp: (() => Promise<void>) | undefined
+
+  afterEach(async () => {
+    await closeApp?.()
+    closeApp = undefined
+  })
+
+  it('starts an authorization-code flow with an encrypted HttpOnly browser-bound transaction', async () => {
+    const dependencies = oidcDependencies()
+    const app = buildApp({ database: null, oidcRoutes: dependencies, logger: false })
+    closeApp = () => app.close()
+
+    const response = await app.inject('/api/v1/auth/login')
+
+    expect(response.statusCode).toBe(302)
+    expect(response.headers.location).toMatch(/^https:\/\/issuer\.example\.test\/authorize\?state=/)
+    expect(response.headers['set-cookie']).toContain('__Host-ias_oidc_flow=')
+    expect(response.headers['set-cookie']).toContain('HttpOnly')
+    expect(response.headers['set-cookie']).toContain('SameSite=Lax')
+  })
+
+  it('verifies callback state, links identity, creates session, and sets cookies', async () => {
+    const dependencies = oidcDependencies()
+    const app = buildApp({ database: null, oidcRoutes: dependencies, logger: false })
+    closeApp = () => app.close()
+
+    const login = await app.inject('/api/v1/auth/login')
+    const setCookie = login.headers['set-cookie']
+    const stateCookie = Array.isArray(setCookie) ? setCookie[0] : setCookie
+    const cookiePair = stateCookie?.split(';')[0]
+    const encryptedValue = cookiePair?.slice(cookiePair.indexOf('=') + 1)
+    const flowCookie = readOidcFlowCookie(`__Host-ias_oidc_flow=${encryptedValue}`, true)
+    expect(flowCookie).toBeTruthy()
+    const { unsealOidcTransaction } = await import('./auth/oidcStateCookie.js')
+    const transaction = unsealOidcTransaction(flowCookie!, dependencies.stateEncryptionKey)
+    expect(transaction).toBeTruthy()
+
+    const callback = await app.inject({
+      url: `/api/v1/auth/callback?code=temporary-code&state=${transaction?.state}`,
+      headers: { cookie: `__Host-ias_oidc_flow=${flowCookie}` },
+    })
+
+    expect(callback.statusCode).toBe(303)
+    expect(callback.headers.location).toBe('https://studio.example.test/')
+    const cookies = callback.headers['set-cookie']
+    expect(cookies).toEqual(expect.arrayContaining([
+      expect.stringContaining('__Host-ias_session='),
+      expect.stringContaining('__Host-ias_csrf='),
+      expect.stringContaining('__Host-ias_oidc_flow=;'),
+    ]))
+    expect(dependencies.provider.verifyAuthorizationResponse).toHaveBeenCalledOnce()
+  })
+
+  it('rejects a missing browser-bound state cookie before identity or session writes', async () => {
+    const dependencies = oidcDependencies()
+    const app = buildApp({ database: null, oidcRoutes: dependencies, logger: false })
+    closeApp = () => app.close()
+
+    const response = await app.inject('/api/v1/auth/callback?code=temporary-code&state=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json()).toMatchObject({ code: 'AUTH_CALLBACK_INVALID' })
+    expect(dependencies.provider.verifyAuthorizationResponse).not.toHaveBeenCalled()
+    expect(dependencies.pool.query).not.toHaveBeenCalled()
+  })
+})
+
+function oidcDependencies(): OidcRouteDependencies & { provider: OidcProvider & { verifyAuthorizationResponse: ReturnType<typeof vi.fn> } } {
+  const key = 'a'.repeat(64)
+  const client = {
+    async query(sql: string) {
+      const normalized = sql.replace(/\s+/g, ' ').trim()
+      if (normalized.includes('FROM identity_links')) return { rows: [] }
+      if (normalized.includes('INSERT INTO users')) return { rows: [{ id: '10000000-0000-4000-8000-000000000001', display_name: 'OIDC User' }] }
+      return { rows: [] }
+    },
+    release: vi.fn(),
+  }
+  const pool = {
+    connect: vi.fn(async () => client),
+    query: vi.fn(async (sql: string) => {
+      if (sql.includes('INSERT INTO user_sessions')) return { rows: [{ id: '20000000-0000-4000-8000-000000000002' }] }
+      return { rows: [] }
+    }),
+  } as unknown as Pool
+  const provider: OidcProvider = {
+    createAuthorizationUrl: vi.fn(async (transaction) => new URL(
+      `https://issuer.example.test/authorize?state=${transaction.state}`,
+    )),
+    verifyAuthorizationResponse: vi.fn(async (_callbackUrl, _transaction) => ({
+      issuer: 'https://issuer.example.test',
+      subject: 'verified-subject',
+      displayName: 'OIDC User',
+      email: 'verified@example.test',
+      emailVerified: true,
+    })),
+  }
+  return {
+    pool,
+    provider: provider as OidcProvider & { verifyAuthorizationResponse: ReturnType<typeof vi.fn> },
+    publicOrigin: 'https://studio.example.test',
+    redirectUri: 'https://studio.example.test/api/v1/auth/callback',
+    stateEncryptionKey: key,
+    secureCookies: true,
   }
 }

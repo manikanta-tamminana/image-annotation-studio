@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Pool } from 'pg'
 import type { AuthenticatedActor } from './annotationRoutes.js'
 import {
+  buildClearedCsrfCookie,
   buildClearedSessionCookie,
   getSessionProfile,
   revokeSession,
@@ -56,7 +57,10 @@ export function registerSessionRoutes(app: FastifyInstance, dependencies: Sessio
     }
 
     await dependencies.service.revoke(actor)
-    return reply.header('set-cookie', buildClearedSessionCookie(dependencies.secureCookie)).code(204).send()
+    return reply.header('set-cookie', [
+      buildClearedSessionCookie(dependencies.secureCookie),
+      buildClearedCsrfCookie(dependencies.secureCookie),
+    ]).code(204).send()
   })
 }
 
