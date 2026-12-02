@@ -83,6 +83,15 @@ describe('authenticated resource collection', () => {
     await waitFor(() => expect(mocked.updateWorkspace).toHaveBeenCalledWith(workspace.id, { name: 'Materials Team' }))
   })
 
+  it('hides resource edit controls from annotator members', async () => {
+    mocked.listWorkspaces.mockResolvedValue({ data: [{ ...workspace, role: 'annotator' }] })
+    renderProjects()
+    expect(await screen.findByRole('heading', { name: 'Surface review' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Edit project' })).toBeNull()
+    expect(screen.queryByLabelText('Rename workspace')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Manage classes' })).toBeNull()
+  })
+
   it('creates a project only in a selected manageable workspace', async () => {
     mocked.listProjects.mockResolvedValueOnce({ data: [] }).mockResolvedValue({ data: [project] })
     renderProjects()
