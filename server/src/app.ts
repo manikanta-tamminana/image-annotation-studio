@@ -3,6 +3,7 @@ import type { DatabaseHealth } from './database/connection.js'
 import { registerAnnotationRoutes, type AnnotationRouteDependencies } from './routes/annotationRoutes.js'
 import { registerSessionRoutes, type SessionRouteDependencies } from './routes/sessionRoutes.js'
 import { registerOidcRoutes, type OidcRouteDependencies } from './routes/oidcRoutes.js'
+import { registerResourceRoutes, type ResourceRouteDependencies } from './routes/resourceRoutes.js'
 
 type AppOptions = {
   database: DatabaseHealth | null
@@ -12,6 +13,8 @@ type AppOptions = {
   sessionRoutes?: SessionRouteDependencies
   /** OIDC routes are mounted only when fully validated provider configuration is present. */
   oidcRoutes?: OidcRouteDependencies
+  /** Workspace/project/dataset/class routes require an authenticated session. */
+  resourceRoutes?: ResourceRouteDependencies
   logger?: boolean
 }
 
@@ -88,6 +91,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   if (options.annotationRoutes) registerAnnotationRoutes(app, options.annotationRoutes)
   if (options.sessionRoutes) registerSessionRoutes(app, options.sessionRoutes)
   if (options.oidcRoutes) registerOidcRoutes(app, options.oidcRoutes)
+  if (options.resourceRoutes) registerResourceRoutes(app, options.resourceRoutes)
 
   return app
 }
