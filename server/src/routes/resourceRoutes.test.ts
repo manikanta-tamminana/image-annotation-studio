@@ -17,6 +17,10 @@ function createRoutes(overrides: Partial<ResourceRouteDependencies> = {}) {
       listWorkspaces: vi.fn(async () => ({ data: [created], page: { nextCursor: null } })),
       createWorkspace: vi.fn(async () => created),
       updateWorkspace: vi.fn(async () => ({ ...created, name: 'Updated workspace' })),
+      listWorkspaceMembers: vi.fn(async () => []),
+      addWorkspaceMember: vi.fn(async () => ({ userId: projectId, displayName: 'Member', role: 'reviewer', joinedAt: '2026-12-02T00:00:00.000Z' })),
+      updateWorkspaceMemberRole: vi.fn(async () => ({ userId: projectId, displayName: 'Member', role: 'annotator', joinedAt: '2026-12-02T00:00:00.000Z' })),
+      removeWorkspaceMember: vi.fn(async () => undefined),
       listProjects: vi.fn(async () => ({ data: [], page: { nextCursor: null } })),
       createProject: vi.fn(async () => ({ id: projectId, workspaceId, name: 'Dataset study', description: '' })),
       listDatasets: vi.fn(async () => ({ data: [], page: { nextCursor: null } })),
@@ -150,6 +154,22 @@ describe('resource routes', () => {
     const response = await app.inject({ method: 'PATCH', url: `/api/v1/workspaces/${workspaceId}`, payload: { name: 'Updated workspace' } })
     expect(response.statusCode).toBe(200)
     expect(dependencies.service.updateWorkspace).toHaveBeenCalledWith(actor, workspaceId, { name: 'Updated workspace' })
+    await app.close()
+  })
+
+  it('routes workspace member listing and owner-guarded mutations', async () => {
+    const { app, dependencies } = createRoutes()
+    const list = await app.inject({ method: 'GET', url: `/api/v1/workspaces/${workspaceId}/members` })
+    const add = await app.inject({ method: 'POST', url: `/api/v1/workspaces/${workspaceId}/members`, payload: { userId: projectId, role: 'reviewer' } })
+    const update = await app.inject({ method: 'PATCH', url: `/api/v1/workspaces/${workspaceId}/members/${projectId}`, payload: { role: 'annotator' } })
+    const remove = await app.inject({ method: 'DELETE', url: `/api/v1/workspaces/${workspaceId}/members/${projectId}` })
+    expect(list.statusCode).toBe(200)
+    expect(add.statusCode).toBe(201)
+    expect(update.statusCode).toBe(200)
+    expect(remove.statusCode).toBe(204)
+    expect(dependencies.service.addWorkspaceMember).toHaveBeenCalledWith(actor, workspaceId, { userId: projectId, role: 'reviewer' })
+    expect(dependencies.service.updateWorkspaceMemberRole).toHaveBeenCalledWith(actor, workspaceId, projectId, { role: 'annotator' })
+    expect(dependencies.service.removeWorkspaceMember).toHaveBeenCalledWith(actor, workspaceId, projectId)
     await app.close()
   })
 })

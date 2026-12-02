@@ -7,6 +7,7 @@ export type WorkspaceSummary = { id: string; name: string; role: string }
 export type ProjectSummary = { id: string; workspaceId: string; name: string; description: string }
 export type DatasetSummary = { id: string; projectId: string; name: string }
 export type ClassSummary = { id: string; projectId: string; name: string; color: string }
+export type WorkspaceMemberSummary = { userId: string; displayName: string; role: 'owner' | 'admin' | 'annotator' | 'reviewer'; joinedAt: string }
 
 export class ResourceServiceError extends Error {
   constructor(readonly status: 403 | 404 | 409, readonly code: 'FORBIDDEN' | 'NOT_FOUND' | 'DUPLICATE_NAME', message: string) {
@@ -65,6 +66,126 @@ export async function updateWorkspace(pool: Pool, actor: ResourceActor, workspac
   const workspace = result.rows[0]
   if (!workspace) throw await workspaceAccessError(pool, workspaceId, actor.userId)
   return workspace
+}
+
+export async function listWorkspaceMembers(pool: Pool, actor: ResourceActor, workspaceId: string): Promise<WorkspaceMemberSummary[]> {
+  await assertWorkspaceAdmin(pool, workspaceId, actor.userId)
+  const result = await pool.query<WorkspaceMemberSummary>(`
+    SELECT u.id AS "userId", u.display_name AS "displayName", m.role,
+      to_char(m.joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "joinedAt"
+    FROM workspace_members m JOIN users u ON u.id = m.user_id
+    WHERE m.workspace_id = $1 ORDER BY m.joined_at, u.id
+  `, [workspaceId])
+  return result.rows
+}
+
+export async function addWorkspaceMember(
+  pool: Pool, actor: ResourceActor, workspaceId: string, userIdInput: unknown, roleInput: unknown,
+): Promise<WorkspaceMemberSummary> {
+  const userId = validateUuid(userIdInput, 'userId')
+  const role = validateAssignableRole(roleInput)
+  const client = await pool.connect()
+  let open = false
+  try {
+    await client.query('BEGIN'); open = true
+    await lockWorkspaceOwner(client, workspaceId, actor.userId)
+    const user = await client.query('SELECT id FROM users WHERE id = $1', [userId])
+    if (user.rowCount === 0) throw new ResourceServiceError(404, 'NOT_FOUND', 'User not found.')
+    const result = await client.query<WorkspaceMemberSummary>(`
+      INSERT INTO workspace_members(workspace_id, user_id, role) VALUES ($1, $2, $3)
+      RETURNING user_id AS "userId", (SELECT display_name FROM users WHERE id = user_id) AS "displayName", role,
+        to_char(joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "joinedAt"
+    `, [workspaceId, userId, role])
+    const member = result.rows[0]
+    if (!member) throw new Error('Member creation returned no row.')
+    await client.query('COMMIT'); open = false
+    return member
+  } catch (error) {
+    if (open) await client.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally { client.release() }
+}
+
+export async function updateWorkspaceMemberRole(
+  pool: Pool, actor: ResourceActor, workspaceId: string, userIdInput: unknown, roleInput: unknown,
+): Promise<WorkspaceMemberSummary> {
+  const userId = validateUuid(userIdInput, 'userId')
+  const role = validateAssignableRole(roleInput)
+  const client = await pool.connect()
+  let open = false
+  try {
+    await client.query('BEGIN'); open = true
+    await lockWorkspaceOwner(client, workspaceId, actor.userId)
+    const result = await client.query<WorkspaceMemberSummary>(`
+      UPDATE workspace_members m SET role = $3
+      FROM users u WHERE m.workspace_id = $1 AND m.user_id = $2 AND u.id = m.user_id AND m.role <> 'owner'
+      RETURNING u.id AS "userId", u.display_name AS "displayName", m.role,
+        to_char(m.joined_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "joinedAt"
+    `, [workspaceId, userId, role])
+    const member = result.rows[0]
+    if (!member) await missingOrOwnerMember(client, workspaceId, userId)
+    await client.query('COMMIT'); open = false
+    return member!
+  } catch (error) {
+    if (open) await client.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally { client.release() }
+}
+
+export async function removeWorkspaceMember(pool: Pool, actor: ResourceActor, workspaceId: string, userIdInput: unknown): Promise<void> {
+  const userId = validateUuid(userIdInput, 'userId')
+  const client = await pool.connect()
+  let open = false
+  try {
+    await client.query('BEGIN'); open = true
+    await lockWorkspaceOwner(client, workspaceId, actor.userId)
+    const result = await client.query(`
+      DELETE FROM workspace_members WHERE workspace_id = $1 AND user_id = $2 AND role <> 'owner'
+    `, [workspaceId, userId])
+    if (result.rowCount === 0) await missingOrOwnerMember(client, workspaceId, userId)
+    await client.query('COMMIT'); open = false
+  } catch (error) {
+    if (open) await client.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally { client.release() }
+}
+
+async function assertWorkspaceAdmin(pool: Pool, workspaceId: string, userId: string): Promise<void> {
+  const result = await pool.query<{ role: string }>(`SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, userId])
+  if (result.rows[0]?.role === 'owner' || result.rows[0]?.role === 'admin') return
+  if (result.rows[0]) throw new ResourceServiceError(403, 'FORBIDDEN', 'Workspace administrator access is required.')
+  throw new ResourceServiceError(404, 'NOT_FOUND', 'Workspace not found.')
+}
+
+async function lockWorkspaceOwner(client: import('pg').PoolClient, workspaceId: string, userId: string): Promise<void> {
+  const owner = await client.query(`
+    SELECT w.id FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id
+    WHERE w.id = $1 AND m.user_id = $2 AND m.role = 'owner' FOR UPDATE OF w, m
+  `, [workspaceId, userId])
+  if ((owner.rowCount ?? owner.rows.length) > 0) return
+  const role = await client.query<{ role: string }>(`SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, userId])
+  if (role.rows[0]) throw new ResourceServiceError(403, 'FORBIDDEN', 'Workspace owner access is required for member changes.')
+  throw new ResourceServiceError(404, 'NOT_FOUND', 'Workspace not found.')
+}
+
+async function missingOrOwnerMember(client: import('pg').PoolClient, workspaceId: string, userId: string): Promise<never> {
+  const result = await client.query<{ role: string }>(`SELECT role FROM workspace_members WHERE workspace_id = $1 AND user_id = $2`, [workspaceId, userId])
+  if (result.rows[0]?.role === 'owner') throw new ResourceServiceError(403, 'FORBIDDEN', 'Workspace owners cannot be demoted or removed; use ownership transfer.')
+  throw new ResourceServiceError(404, 'NOT_FOUND', 'Workspace member not found.')
+}
+
+function validateAssignableRole(value: unknown): 'admin' | 'annotator' | 'reviewer' {
+  if (value !== 'admin' && value !== 'annotator' && value !== 'reviewer') {
+    throw new AnnotationValidationError('Role must be admin, annotator, or reviewer; ownership requires a separate transfer.', 'role')
+  }
+  return value
+}
+
+function validateUuid(value: unknown, path: string): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+    throw new AnnotationValidationError(`${path} must be a UUID.`, path)
+  }
+  return value
 }
 
 export async function listProjects(pool: Pool, actor: ResourceActor, workspaceId: string, options: ListOptions = { limit: 50, cursor: null }): Promise<ListPage<ProjectSummary>> {
