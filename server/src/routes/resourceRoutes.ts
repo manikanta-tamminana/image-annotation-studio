@@ -14,16 +14,17 @@ import {
   ResourceServiceError,
 } from '../domain/resourceService.js'
 import type { CookieSessionAdapter } from '../auth/cookieSessionAdapter.js'
+import { parseListOptions, type ListOptions } from '../domain/pagination.js'
 
 export type ResourceRouteDependencies = Pick<AnnotationRouteDependencies, 'authenticate' | 'verifyMutation'> & {
   service: {
-    listWorkspaces: (actor: AuthenticatedActor) => Promise<unknown>
+    listWorkspaces: (actor: AuthenticatedActor, options: ListOptions) => Promise<unknown>
     createWorkspace: (actor: AuthenticatedActor, body: Record<string, unknown>) => Promise<unknown>
-    listProjects: (actor: AuthenticatedActor, workspaceId: string) => Promise<unknown>
+    listProjects: (actor: AuthenticatedActor, workspaceId: string, options: ListOptions) => Promise<unknown>
     createProject: (actor: AuthenticatedActor, workspaceId: string, body: Record<string, unknown>) => Promise<unknown>
-    listDatasets: (actor: AuthenticatedActor, projectId: string) => Promise<unknown>
+    listDatasets: (actor: AuthenticatedActor, projectId: string, options: ListOptions) => Promise<unknown>
     createDataset: (actor: AuthenticatedActor, projectId: string, body: Record<string, unknown>) => Promise<unknown>
-    listClasses: (actor: AuthenticatedActor, projectId: string) => Promise<unknown>
+    listClasses: (actor: AuthenticatedActor, projectId: string, options: ListOptions) => Promise<unknown>
     createClass: (actor: AuthenticatedActor, projectId: string, body: Record<string, unknown>) => Promise<unknown>
   }
 }
@@ -32,13 +33,13 @@ export function createPostgresResourceRoutes(pool: Pool, adapter: CookieSessionA
   return {
     ...adapter,
     service: {
-      listWorkspaces: (actor) => listWorkspacesService(pool, actor),
+      listWorkspaces: (actor, options) => listWorkspacesService(pool, actor, options),
       createWorkspace: (actor, body) => createWorkspaceService(pool, actor, body.name),
-      listProjects: (actor, workspaceId) => listProjectsService(pool, actor, workspaceId),
+      listProjects: (actor, workspaceId, options) => listProjectsService(pool, actor, workspaceId, options),
       createProject: (actor, workspaceId, body) => createProjectService(pool, actor, workspaceId, { name: body.name, description: body.description }),
-      listDatasets: (actor, projectId) => listDatasetsService(pool, actor, projectId),
+      listDatasets: (actor, projectId, options) => listDatasetsService(pool, actor, projectId, options),
       createDataset: (actor, projectId, body) => createDatasetService(pool, actor, projectId, body.name),
-      listClasses: (actor, projectId) => listClassesService(pool, actor, projectId),
+      listClasses: (actor, projectId, options) => listClassesService(pool, actor, projectId, options),
       createClass: (actor, projectId, body) => createClassService(pool, actor, projectId, { name: body.name, color: body.color }),
     },
   }
@@ -48,7 +49,7 @@ export function registerResourceRoutes(app: FastifyInstance, dependencies: Resou
   app.get('/api/v1/workspaces', async (request, reply) => {
     const actor = await authenticate(request, reply, dependencies)
     if (!actor) return
-    try { return { data: await dependencies.service.listWorkspaces(actor) } } catch (error) { return handle(error, reply, request.id) }
+    try { return await dependencies.service.listWorkspaces(actor, parseListOptions(request.query)) } catch (error) { return handle(error, reply, request.id) }
   })
   app.post<{ Body: unknown }>('/api/v1/workspaces', async (request, reply) => {
     const actor = await mutate(request, reply, dependencies)
@@ -62,7 +63,7 @@ export function registerResourceRoutes(app: FastifyInstance, dependencies: Resou
     const actor = await authenticate(request, reply, dependencies)
     if (!actor) return
     if (!isUuid(request.params.workspaceId)) return validation(reply, request.id, 'workspaceId', 'Workspace ID is invalid.')
-    try { return { data: await dependencies.service.listProjects(actor, request.params.workspaceId) } } catch (error) { return handle(error, reply, request.id) }
+    try { return await dependencies.service.listProjects(actor, request.params.workspaceId, parseListOptions(request.query)) } catch (error) { return handle(error, reply, request.id) }
   })
   app.post<{ Params: { workspaceId: string }; Body: unknown }>('/api/v1/workspaces/:workspaceId/projects', async (request, reply) => {
     const actor = await mutate(request, reply, dependencies)
@@ -77,7 +78,7 @@ export function registerResourceRoutes(app: FastifyInstance, dependencies: Resou
     const actor = await authenticate(request, reply, dependencies)
     if (!actor) return
     if (!isUuid(request.params.projectId)) return validation(reply, request.id, 'projectId', 'Project ID is invalid.')
-    try { return { data: await dependencies.service.listDatasets(actor, request.params.projectId) } } catch (error) { return handle(error, reply, request.id) }
+    try { return await dependencies.service.listDatasets(actor, request.params.projectId, parseListOptions(request.query)) } catch (error) { return handle(error, reply, request.id) }
   })
   app.post<{ Params: { projectId: string }; Body: unknown }>('/api/v1/projects/:projectId/datasets', async (request, reply) => {
     const actor = await mutate(request, reply, dependencies)
@@ -92,7 +93,7 @@ export function registerResourceRoutes(app: FastifyInstance, dependencies: Resou
     const actor = await authenticate(request, reply, dependencies)
     if (!actor) return
     if (!isUuid(request.params.projectId)) return validation(reply, request.id, 'projectId', 'Project ID is invalid.')
-    try { return { data: await dependencies.service.listClasses(actor, request.params.projectId) } } catch (error) { return handle(error, reply, request.id) }
+    try { return await dependencies.service.listClasses(actor, request.params.projectId, parseListOptions(request.query)) } catch (error) { return handle(error, reply, request.id) }
   })
   app.post<{ Params: { projectId: string }; Body: unknown }>('/api/v1/projects/:projectId/classes', async (request, reply) => {
     const actor = await mutate(request, reply, dependencies)

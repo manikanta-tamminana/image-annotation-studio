@@ -1,5 +1,6 @@
 import type { Pool } from 'pg'
 import { AnnotationValidationError } from './annotationValidation.js'
+import { decodeNameCursor, decodeTimeCursor, namePage, timePage, type ListOptions, type ListPage } from './pagination.js'
 
 export type ResourceActor = { userId: string }
 export type WorkspaceSummary = { id: string; name: string; role: string }
@@ -14,16 +15,17 @@ export class ResourceServiceError extends Error {
   }
 }
 
-export async function listWorkspaces(pool: Pool, actor: ResourceActor): Promise<WorkspaceSummary[]> {
-  const result = await pool.query<WorkspaceSummary>(`
-    SELECT w.id, w.name, m.role
+export async function listWorkspaces(pool: Pool, actor: ResourceActor, options: ListOptions = { limit: 50, cursor: null }): Promise<ListPage<WorkspaceSummary>> {
+  const cursor = decodeTimeCursor(options.cursor)
+  const result = await pool.query<WorkspaceSummary & { _cursorCreatedAt: string }>(`
+    SELECT w.id, w.name, m.role, to_char(w.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursorCreatedAt"
     FROM workspace_members AS m
     JOIN workspaces AS w ON w.id = m.workspace_id
-    WHERE m.user_id = $1
+    WHERE m.user_id = $1 AND ($2::timestamptz IS NULL OR (w.created_at, w.id) < ($2::timestamptz, $3::uuid))
     ORDER BY w.created_at DESC, w.id DESC
-    LIMIT 100
-  `, [actor.userId])
-  return result.rows
+    LIMIT $4
+  `, [actor.userId, cursor?.createdAt ?? null, cursor?.id ?? null, options.limit + 1])
+  return timePage(result.rows, options.limit)
 }
 
 export async function createWorkspace(pool: Pool, actor: ResourceActor, name: unknown): Promise<WorkspaceSummary> {
@@ -52,17 +54,18 @@ export async function createWorkspace(pool: Pool, actor: ResourceActor, name: un
   }
 }
 
-export async function listProjects(pool: Pool, actor: ResourceActor, workspaceId: string): Promise<ProjectSummary[]> {
-  const result = await pool.query<ProjectSummary>(`
-    SELECT p.id, p.workspace_id AS "workspaceId", p.name, p.description
+export async function listProjects(pool: Pool, actor: ResourceActor, workspaceId: string, options: ListOptions = { limit: 50, cursor: null }): Promise<ListPage<ProjectSummary>> {
+  const cursor = decodeTimeCursor(options.cursor)
+  const result = await pool.query<ProjectSummary & { _cursorCreatedAt: string }>(`
+    SELECT p.id, p.workspace_id AS "workspaceId", p.name, p.description, to_char(p.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursorCreatedAt"
     FROM projects AS p
     JOIN workspace_members AS m ON m.workspace_id = p.workspace_id
-    WHERE p.workspace_id = $1 AND m.user_id = $2
+    WHERE p.workspace_id = $1 AND m.user_id = $2 AND ($3::timestamptz IS NULL OR (p.created_at, p.id) < ($3::timestamptz, $4::uuid))
     ORDER BY p.created_at DESC, p.id DESC
-    LIMIT 100
-  `, [workspaceId, actor.userId])
+    LIMIT $5
+  `, [workspaceId, actor.userId, cursor?.createdAt ?? null, cursor?.id ?? null, options.limit + 1])
   await assertWorkspaceMember(pool, workspaceId, actor.userId)
-  return result.rows
+  return timePage(result.rows, options.limit)
 }
 
 export async function createProject(pool: Pool, actor: ResourceActor, workspaceId: string, input: { name: unknown; description?: unknown }): Promise<ProjectSummary> {
@@ -106,18 +109,19 @@ export async function createProject(pool: Pool, actor: ResourceActor, workspaceI
   }
 }
 
-export async function listDatasets(pool: Pool, actor: ResourceActor, projectId: string): Promise<DatasetSummary[]> {
-  const result = await pool.query<DatasetSummary>(`
-    SELECT d.id, d.project_id AS "projectId", d.name
+export async function listDatasets(pool: Pool, actor: ResourceActor, projectId: string, options: ListOptions = { limit: 50, cursor: null }): Promise<ListPage<DatasetSummary>> {
+  const cursor = decodeTimeCursor(options.cursor)
+  const result = await pool.query<DatasetSummary & { _cursorCreatedAt: string }>(`
+    SELECT d.id, d.project_id AS "projectId", d.name, to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursorCreatedAt"
     FROM datasets AS d
     JOIN projects AS p ON p.id = d.project_id
     JOIN workspace_members AS m ON m.workspace_id = p.workspace_id
-    WHERE p.id = $1 AND m.user_id = $2
+    WHERE p.id = $1 AND m.user_id = $2 AND ($3::timestamptz IS NULL OR (d.created_at, d.id) < ($3::timestamptz, $4::uuid))
     ORDER BY d.created_at DESC, d.id DESC
-    LIMIT 100
-  `, [projectId, actor.userId])
+    LIMIT $5
+  `, [projectId, actor.userId, cursor?.createdAt ?? null, cursor?.id ?? null, options.limit + 1])
   await assertProjectMember(pool, projectId, actor.userId)
-  return result.rows
+  return timePage(result.rows, options.limit)
 }
 
 export async function createDataset(pool: Pool, actor: ResourceActor, projectId: string, nameInput: unknown): Promise<DatasetSummary> {
@@ -135,18 +139,20 @@ export async function createDataset(pool: Pool, actor: ResourceActor, projectId:
   return dataset
 }
 
-export async function listClasses(pool: Pool, actor: ResourceActor, projectId: string): Promise<ClassSummary[]> {
-  const result = await pool.query<ClassSummary>(`
-    SELECT c.id, c.project_id AS "projectId", c.name, c.color
+export async function listClasses(pool: Pool, actor: ResourceActor, projectId: string, options: ListOptions = { limit: 50, cursor: null }): Promise<ListPage<ClassSummary>> {
+  const cursor = decodeNameCursor(options.cursor)
+  const result = await pool.query<ClassSummary & { _cursorName: string }>(`
+    SELECT c.id, c.project_id AS "projectId", c.name, c.color, lower(c.name) AS "_cursorName"
     FROM annotation_classes AS c
     JOIN projects AS p ON p.id = c.project_id
     JOIN workspace_members AS m ON m.workspace_id = p.workspace_id
     WHERE p.id = $1 AND m.user_id = $2 AND c.archived_at IS NULL
+      AND ($3::text IS NULL OR lower(c.name) > $3::text OR (lower(c.name) = $3::text AND c.id > $4::uuid))
     ORDER BY lower(c.name), c.id
-    LIMIT 100
-  `, [projectId, actor.userId])
+    LIMIT $5
+  `, [projectId, actor.userId, cursor?.name ?? null, cursor?.id ?? null, options.limit + 1])
   await assertProjectMember(pool, projectId, actor.userId)
-  return result.rows
+  return namePage(result.rows, options.limit)
 }
 
 export async function createClass(pool: Pool, actor: ResourceActor, projectId: string, input: { name: unknown; color: unknown }): Promise<ClassSummary> {

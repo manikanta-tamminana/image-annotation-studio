@@ -3,6 +3,7 @@ import type { Pool } from 'pg'
 import sharp, { type Metadata } from 'sharp'
 import { PrivateImageStorage } from './imageStorage.js'
 import type { ResourceActor } from './resourceService.js'
+import { decodeTimeCursor, timePage, type ListOptions, type ListPage } from './pagination.js'
 
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024
 export const MAX_IMAGE_PIXELS = 50_000_000
@@ -163,18 +164,21 @@ export async function listDatasetImages(
   pool: Pool,
   actor: ResourceActor,
   datasetId: string,
-): Promise<StoredImageRecord[]> {
-  const result = await pool.query<StoredImageRecord>(`
+  options: ListOptions = { limit: 50, cursor: null },
+): Promise<ListPage<StoredImageRecord>> {
+  const cursor = decodeTimeCursor(options.cursor)
+  const result = await pool.query<StoredImageRecord & { _cursorCreatedAt: string }>(`
     SELECT i.id, i.project_id AS "projectId", i.dataset_id AS "datasetId", i.original_filename AS "originalFilename",
       i.media_type AS "mediaType", i.byte_size::integer AS "byteSize", i.width, i.height, i.sha256,
-      i.created_at AS "createdAt"
+      i.created_at AS "createdAt", to_char(i.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursorCreatedAt"
     FROM images i
     JOIN projects p ON p.id = i.project_id
     JOIN workspace_members m ON m.workspace_id = p.workspace_id
     WHERE i.dataset_id = $1 AND m.user_id = $2
+      AND ($3::timestamptz IS NULL OR (i.created_at, i.id) < ($3::timestamptz, $4::uuid))
     ORDER BY i.created_at DESC, i.id DESC
-    LIMIT 100
-  `, [datasetId, actor.userId])
+    LIMIT $5
+  `, [datasetId, actor.userId, cursor?.createdAt ?? null, cursor?.id ?? null, options.limit + 1])
   const membership = await pool.query(`
     SELECT 1 FROM datasets d
     JOIN projects p ON p.id = d.project_id
@@ -182,7 +186,11 @@ export async function listDatasetImages(
     WHERE d.id = $1 AND m.user_id = $2
   `, [datasetId, actor.userId])
   if (membership.rowCount === 0) throw new ImageServiceError(404, 'NOT_FOUND', 'Dataset not found.')
-  return result.rows.map((image) => ({ ...image, createdAt: new Date(image.createdAt).toISOString() }))
+  const page = timePage(result.rows, options.limit)
+  return {
+    data: page.data.map((image) => ({ ...image, createdAt: new Date(image.createdAt).toISOString() })),
+    page: page.page,
+  }
 }
 
 async function inspectImage(bytes: Buffer): Promise<Metadata> {

@@ -25,7 +25,7 @@ async function createImageApp(overrides: Partial<ImageRouteDependencies> = {}) {
     verifyMutation: vi.fn(async () => true),
     storage: new PrivateImageStorage(root),
     service: {
-      list: vi.fn(async () => [image]),
+      list: vi.fn(async () => ({ data: [image], page: { nextCursor: null } })),
       upload: vi.fn(async () => image),
       getContent: vi.fn(async () => ({ image, bytes: Buffer.from('pngbytes') })),
     },
@@ -45,9 +45,9 @@ describe('image routes', () => {
     const { app, dependencies } = await createImageApp()
     const response = await app.inject({ method: 'GET', url: `/api/v1/datasets/${datasetId}/images` })
     expect(response.statusCode).toBe(200)
-    expect(response.json()).toEqual({ data: [image] })
+    expect(response.json()).toEqual({ data: [image], page: { nextCursor: null } })
     expect(response.body).not.toContain('objectKey')
-    expect(dependencies.service.list).toHaveBeenCalledWith(actor, datasetId)
+    expect(dependencies.service.list).toHaveBeenCalledWith(actor, datasetId, { limit: 50, cursor: null })
     await app.close()
   })
 
