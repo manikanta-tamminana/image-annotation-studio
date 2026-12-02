@@ -12,6 +12,7 @@ const EnvironmentSchema = z.object({
   OIDC_CLIENT_SECRET: z.string().min(1).optional(),
   OIDC_REDIRECT_URI: z.string().url().optional(),
   OIDC_STATE_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
+  IMAGE_STORAGE_DIR: z.string().trim().min(1).optional(),
 }).superRefine((value, context) => {
   if (value.NODE_ENV === 'production' && !value.DATABASE_URL) {
     context.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'is required in production' })
@@ -34,6 +35,12 @@ const EnvironmentSchema = z.object({
   const hasCompleteOidcConfig = oidcFields.every((field) => field !== undefined)
   if (hasCompleteOidcConfig && !value.DATABASE_URL) {
     context.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'is required when OIDC is configured' })
+  }
+  if (hasCompleteOidcConfig && !value.IMAGE_STORAGE_DIR) {
+    context.addIssue({ code: 'custom', path: ['IMAGE_STORAGE_DIR'], message: 'is required when authenticated image routes are configured' })
+  }
+  if (value.IMAGE_STORAGE_DIR && !isAbsolutePath(value.IMAGE_STORAGE_DIR)) {
+    context.addIssue({ code: 'custom', path: ['IMAGE_STORAGE_DIR'], message: 'must be an absolute private storage path' })
   }
   if ((value.NODE_ENV === 'production' || hasAnyOidcField) && !hasCompleteOidcConfig) {
     for (const [field, configured] of [
@@ -78,6 +85,10 @@ const EnvironmentSchema = z.object({
     }
   }
 })
+
+function isAbsolutePath(value: string): boolean {
+  return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value)
+}
 
 export type ServerEnvironment = z.infer<typeof EnvironmentSchema>
 

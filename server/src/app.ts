@@ -4,6 +4,7 @@ import { registerAnnotationRoutes, type AnnotationRouteDependencies } from './ro
 import { registerSessionRoutes, type SessionRouteDependencies } from './routes/sessionRoutes.js'
 import { registerOidcRoutes, type OidcRouteDependencies } from './routes/oidcRoutes.js'
 import { registerResourceRoutes, type ResourceRouteDependencies } from './routes/resourceRoutes.js'
+import { registerImageRoutes, type ImageRouteDependencies } from './routes/imageRoutes.js'
 
 type AppOptions = {
   database: DatabaseHealth | null
@@ -15,6 +16,8 @@ type AppOptions = {
   oidcRoutes?: OidcRouteDependencies
   /** Workspace/project/dataset/class routes require an authenticated session. */
   resourceRoutes?: ResourceRouteDependencies
+  /** Trusted raw-image upload and private content routes. */
+  imageRoutes?: ImageRouteDependencies
   logger?: boolean
 }
 
@@ -92,6 +95,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   if (options.sessionRoutes) registerSessionRoutes(app, options.sessionRoutes)
   if (options.oidcRoutes) registerOidcRoutes(app, options.oidcRoutes)
   if (options.resourceRoutes) registerResourceRoutes(app, options.resourceRoutes)
+  if (options.imageRoutes) registerImageRoutes(app, options.imageRoutes)
 
   return app
 }
