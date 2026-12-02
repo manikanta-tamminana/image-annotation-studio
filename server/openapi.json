@@ -224,6 +224,37 @@
         "responses": { "200": { "description": "Updated workspace", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Workspace" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "422": { "$ref": "#/components/responses/UnprocessableEntity" } }
       }
     },
+    "/workspaces/{workspaceId}/members": {
+      "parameters": [{ "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "get": {
+        "operationId": "listWorkspaceMembers", "summary": "List workspace members (owner/admin)",
+        "security": [{ "sessionCookie": [] }],
+        "responses": { "200": { "description": "Workspace members", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/WorkspaceMember" } } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" } }
+      },
+      "post": {
+        "operationId": "addWorkspaceMember", "summary": "Add an existing user to a workspace (owner only)",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [{ "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["userId", "role"], "properties": { "userId": { "type": "string", "format": "uuid" }, "role": { "type": "string", "enum": ["admin", "annotator", "reviewer"] } } } } } },
+        "responses": { "201": { "description": "Member added", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkspaceMember" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "422": { "$ref": "#/components/responses/UnprocessableEntity" } }
+      }
+    },
+    "/workspaces/{workspaceId}/members/{userId}": {
+      "parameters": [{ "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }, { "name": "userId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "patch": {
+        "operationId": "updateWorkspaceMemberRole", "summary": "Change a member role (owner only; ownership transfer excluded)",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [{ "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["role"], "properties": { "role": { "type": "string", "enum": ["admin", "annotator", "reviewer"] } } } } } },
+        "responses": { "200": { "description": "Updated member", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkspaceMember" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "422": { "$ref": "#/components/responses/UnprocessableEntity" } }
+      },
+      "delete": {
+        "operationId": "removeWorkspaceMember", "summary": "Remove a non-owner member (owner only)",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [{ "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }],
+        "responses": { "204": { "description": "Member removed" }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" } }
+      }
+    },
     "/workspaces/{workspaceId}/projects": {
       "parameters": [
         {
@@ -968,6 +999,16 @@
               "reviewer"
             ]
           }
+        }
+      },
+      "WorkspaceMember": {
+        "type": "object",
+        "required": ["userId", "displayName", "role", "joinedAt"],
+        "properties": {
+          "userId": { "type": "string", "format": "uuid" },
+          "displayName": { "type": "string" },
+          "role": { "type": "string", "enum": ["owner", "admin", "annotator", "reviewer"] },
+          "joinedAt": { "type": "string", "format": "date-time" }
         }
       },
       "Project": {

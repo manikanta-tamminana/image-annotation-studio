@@ -11,6 +11,10 @@ import {
   updateDataset as updateDatasetService,
   updateClass as updateClassService,
   updateWorkspace as updateWorkspaceService,
+  listWorkspaceMembers as listWorkspaceMembersService,
+  addWorkspaceMember as addWorkspaceMemberService,
+  updateWorkspaceMemberRole as updateWorkspaceMemberRoleService,
+  removeWorkspaceMember as removeWorkspaceMemberService,
   listClasses as listClassesService,
   listDatasets as listDatasetsService,
   listProjects as listProjectsService,
@@ -25,6 +29,10 @@ export type ResourceRouteDependencies = Pick<AnnotationRouteDependencies, 'authe
     listWorkspaces: (actor: AuthenticatedActor, options: ListOptions) => Promise<unknown>
     createWorkspace: (actor: AuthenticatedActor, body: Record<string, unknown>) => Promise<unknown>
     updateWorkspace: (actor: AuthenticatedActor, workspaceId: string, body: Record<string, unknown>) => Promise<unknown>
+    listWorkspaceMembers: (actor: AuthenticatedActor, workspaceId: string) => Promise<unknown>
+    addWorkspaceMember: (actor: AuthenticatedActor, workspaceId: string, body: Record<string, unknown>) => Promise<unknown>
+    updateWorkspaceMemberRole: (actor: AuthenticatedActor, workspaceId: string, userId: string, body: Record<string, unknown>) => Promise<unknown>
+    removeWorkspaceMember: (actor: AuthenticatedActor, workspaceId: string, userId: string) => Promise<void>
     listProjects: (actor: AuthenticatedActor, workspaceId: string, options: ListOptions) => Promise<unknown>
     createProject: (actor: AuthenticatedActor, workspaceId: string, body: Record<string, unknown>) => Promise<unknown>
     listDatasets: (actor: AuthenticatedActor, projectId: string, options: ListOptions) => Promise<unknown>
@@ -44,6 +52,10 @@ export function createPostgresResourceRoutes(pool: Pool, adapter: CookieSessionA
       listWorkspaces: (actor, options) => listWorkspacesService(pool, actor, options),
       createWorkspace: (actor, body) => createWorkspaceService(pool, actor, body.name),
       updateWorkspace: (actor, workspaceId, body) => updateWorkspaceService(pool, actor, workspaceId, body.name),
+      listWorkspaceMembers: (actor, workspaceId) => listWorkspaceMembersService(pool, actor, workspaceId),
+      addWorkspaceMember: (actor, workspaceId, body) => addWorkspaceMemberService(pool, actor, workspaceId, body.userId, body.role),
+      updateWorkspaceMemberRole: (actor, workspaceId, userId, body) => updateWorkspaceMemberRoleService(pool, actor, workspaceId, userId, body.role),
+      removeWorkspaceMember: (actor, workspaceId, userId) => removeWorkspaceMemberService(pool, actor, workspaceId, userId),
       listProjects: (actor, workspaceId, options) => listProjectsService(pool, actor, workspaceId, options),
       createProject: (actor, workspaceId, body) => createProjectService(pool, actor, workspaceId, { name: body.name, description: body.description }),
       listDatasets: (actor, projectId, options) => listDatasetsService(pool, actor, projectId, options),
@@ -77,6 +89,34 @@ export function registerResourceRoutes(app: FastifyInstance, dependencies: Resou
     const body = bodyRecord(request.body)
     if (!body || !('name' in body) || !hasOnlyKeys(body, ['name'])) return validation(reply, request.id, 'body', 'Provide only a name to update a workspace.')
     try { return await dependencies.service.updateWorkspace(actor, request.params.workspaceId, body) } catch (error) { return handle(error, reply, request.id) }
+  })
+  app.get<{ Params: { workspaceId: string } }>('/api/v1/workspaces/:workspaceId/members', async (request, reply) => {
+    const actor = await authenticate(request, reply, dependencies)
+    if (!actor) return
+    if (!isUuid(request.params.workspaceId)) return validation(reply, request.id, 'workspaceId', 'Workspace ID is invalid.')
+    try { return await dependencies.service.listWorkspaceMembers(actor, request.params.workspaceId) } catch (error) { return handle(error, reply, request.id) }
+  })
+  app.post<{ Params: { workspaceId: string }; Body: unknown }>('/api/v1/workspaces/:workspaceId/members', async (request, reply) => {
+    const actor = await mutate(request, reply, dependencies)
+    if (!actor) return
+    if (!isUuid(request.params.workspaceId)) return validation(reply, request.id, 'workspaceId', 'Workspace ID is invalid.')
+    const body = bodyRecord(request.body)
+    if (!body || !hasOnlyKeys(body, ['userId', 'role']) || !('userId' in body) || !('role' in body)) return validation(reply, request.id, 'body', 'Provide only userId and role.')
+    try { return reply.code(201).send(await dependencies.service.addWorkspaceMember(actor, request.params.workspaceId, body)) } catch (error) { return handle(error, reply, request.id) }
+  })
+  app.patch<{ Params: { workspaceId: string; userId: string }; Body: unknown }>('/api/v1/workspaces/:workspaceId/members/:userId', async (request, reply) => {
+    const actor = await mutate(request, reply, dependencies)
+    if (!actor) return
+    if (!isUuid(request.params.workspaceId) || !isUuid(request.params.userId)) return validation(reply, request.id, 'memberId', 'Workspace and member IDs must be UUIDs.')
+    const body = bodyRecord(request.body)
+    if (!body || !hasOnlyKeys(body, ['role']) || !('role' in body)) return validation(reply, request.id, 'body', 'Provide only a role.')
+    try { return await dependencies.service.updateWorkspaceMemberRole(actor, request.params.workspaceId, request.params.userId, body) } catch (error) { return handle(error, reply, request.id) }
+  })
+  app.delete<{ Params: { workspaceId: string; userId: string } }>('/api/v1/workspaces/:workspaceId/members/:userId', async (request, reply) => {
+    const actor = await mutate(request, reply, dependencies)
+    if (!actor) return
+    if (!isUuid(request.params.workspaceId) || !isUuid(request.params.userId)) return validation(reply, request.id, 'memberId', 'Workspace and member IDs must be UUIDs.')
+    try { await dependencies.service.removeWorkspaceMember(actor, request.params.workspaceId, request.params.userId); return reply.code(204).send() } catch (error) { return handle(error, reply, request.id) }
   })
 
   app.get<{ Params: { workspaceId: string } }>('/api/v1/workspaces/:workspaceId/projects', async (request, reply) => {
