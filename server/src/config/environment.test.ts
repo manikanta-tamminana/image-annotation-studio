@@ -38,7 +38,8 @@ describe('parseEnvironment', () => {
       OIDC_CLIENT_SECRET: 'secret-value',
       OIDC_REDIRECT_URI: 'http://localhost:4000/api/v1/auth/callback',
       OIDC_STATE_ENCRYPTION_KEY: 'a'.repeat(64),
-      IMAGE_STORAGE_DIR: '/private/tmp/image-annotation-private-storage',
+      OBJECT_STORAGE_BUCKET: 'studio-images',
+      OBJECT_STORAGE_REGION: 'us-east-1',
     }
     expect(parseEnvironment(oidc)).toMatchObject(oidc)
     expect(() => parseEnvironment({ ...oidc, OIDC_REDIRECT_URI: 'http://attacker.example.test/callback' }))
@@ -61,11 +62,12 @@ describe('parseEnvironment', () => {
       OIDC_CLIENT_SECRET: 'secret-value',
       OIDC_REDIRECT_URI: 'http://localhost:4000/api/v1/auth/callback',
       OIDC_STATE_ENCRYPTION_KEY: 'a'.repeat(64),
-      IMAGE_STORAGE_DIR: '/private/tmp/image-annotation-private-storage',
+      OBJECT_STORAGE_BUCKET: 'studio-images',
+      OBJECT_STORAGE_REGION: 'us-east-1',
     })).toThrow('PUBLIC_ORIGIN must use HTTPS in production')
   })
 
-  it('requires an absolute private storage directory when authenticated image routes are enabled', () => {
+  it('requires either S3-compatible storage or an absolute private directory for authenticated image routes', () => {
     const oidc = {
       DATABASE_URL: 'postgresql://localhost/image_annotation',
       PUBLIC_ORIGIN: 'http://localhost:5173',
@@ -75,9 +77,20 @@ describe('parseEnvironment', () => {
       OIDC_REDIRECT_URI: 'http://localhost:5173/api/v1/auth/callback',
       OIDC_STATE_ENCRYPTION_KEY: 'a'.repeat(64),
     }
-    expect(() => parseEnvironment(oidc)).toThrow('IMAGE_STORAGE_DIR is required')
+    expect(() => parseEnvironment(oidc)).toThrow('OBJECT_STORAGE_BUCKET')
     expect(() => parseEnvironment({ ...oidc, IMAGE_STORAGE_DIR: 'relative/images' })).toThrow('IMAGE_STORAGE_DIR must be an absolute private storage path')
     expect(parseEnvironment({ ...oidc, IMAGE_STORAGE_DIR: '/private/tmp/studio-images' }).IMAGE_STORAGE_DIR)
       .toBe('/private/tmp/studio-images')
+    expect(parseEnvironment({ ...oidc, OBJECT_STORAGE_BUCKET: 'studio-images', OBJECT_STORAGE_REGION: 'us-east-1' }))
+      .toMatchObject({ OBJECT_STORAGE_BUCKET: 'studio-images', OBJECT_STORAGE_REGION: 'us-east-1' })
+  })
+
+  it('requires private object storage in production and validates endpoint transport', () => {
+    expect(() => parseEnvironment({ NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/db' }))
+      .toThrow('OBJECT_STORAGE_BUCKET')
+    expect(() => parseEnvironment({ NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/db',
+      OBJECT_STORAGE_BUCKET: 'studio-images', OBJECT_STORAGE_REGION: 'us-east-1',
+      OBJECT_STORAGE_ENDPOINT: 'http://storage.example.test' }))
+      .toThrow('OBJECT_STORAGE_ENDPOINT must use HTTPS in production')
   })
 })

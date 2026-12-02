@@ -59,7 +59,14 @@ if (
     },
     sessionRoutes: createPostgresSessionRoutes(pool, cookieAdapter, secureCookies),
     resourceRoutes: createPostgresResourceRoutes(pool, cookieAdapter),
-    imageRoutes: createPostgresImageRoutes(pool, cookieAdapter, environment.IMAGE_STORAGE_DIR as string),
+    imageRoutes: createPostgresImageRoutes(pool, cookieAdapter, environment.OBJECT_STORAGE_BUCKET && environment.OBJECT_STORAGE_REGION
+      ? {
+          bucket: environment.OBJECT_STORAGE_BUCKET,
+          region: environment.OBJECT_STORAGE_REGION,
+          ...(environment.OBJECT_STORAGE_ENDPOINT ? { endpoint: environment.OBJECT_STORAGE_ENDPOINT } : {}),
+          ...(environment.OBJECT_STORAGE_FORCE_PATH_STYLE ? { forcePathStyle: environment.OBJECT_STORAGE_FORCE_PATH_STYLE === 'true' } : {}),
+        }
+      : { directory: environment.IMAGE_STORAGE_DIR as string }),
     annotationRoutes: {
       ...cookieAdapter,
       service: {

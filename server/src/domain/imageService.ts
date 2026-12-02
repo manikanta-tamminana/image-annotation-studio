@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import sharp, { type Metadata } from 'sharp'
-import { PrivateImageStorage } from './imageStorage.js'
+import type { ImageStorage } from './imageStorage.js'
 import type { ResourceActor } from './resourceService.js'
 import { decodeTimeCursor, timePage, type ListOptions, type ListPage } from './pagination.js'
 
@@ -42,7 +42,7 @@ export class StoredImageContentError extends Error {
 
 export async function uploadDatasetImage(
   pool: Pool,
-  storage: PrivateImageStorage,
+  storage: ImageStorage,
   actor: ResourceActor,
   datasetId: string,
   filenameInput: unknown,
@@ -119,7 +119,7 @@ export async function uploadDatasetImage(
 
 export async function getDatasetImageContent(
   pool: Pool,
-  storage: PrivateImageStorage,
+  storage: ImageStorage,
   actor: ResourceActor,
   imageId: string,
 ): Promise<{ image: StoredImageRecord; bytes: Buffer }> {

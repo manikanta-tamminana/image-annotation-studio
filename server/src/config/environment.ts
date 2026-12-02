@@ -13,6 +13,10 @@ const EnvironmentSchema = z.object({
   OIDC_REDIRECT_URI: z.string().url().optional(),
   OIDC_STATE_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/).optional(),
   IMAGE_STORAGE_DIR: z.string().trim().min(1).optional(),
+  OBJECT_STORAGE_BUCKET: z.string().trim().min(3).optional(),
+  OBJECT_STORAGE_REGION: z.string().trim().min(1).optional(),
+  OBJECT_STORAGE_ENDPOINT: z.string().url().optional(),
+  OBJECT_STORAGE_FORCE_PATH_STYLE: z.enum(['true', 'false']).optional(),
 }).superRefine((value, context) => {
   if (value.NODE_ENV === 'production' && !value.DATABASE_URL) {
     context.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'is required in production' })
@@ -36,11 +40,28 @@ const EnvironmentSchema = z.object({
   if (hasCompleteOidcConfig && !value.DATABASE_URL) {
     context.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'is required when OIDC is configured' })
   }
-  if (hasCompleteOidcConfig && !value.IMAGE_STORAGE_DIR) {
-    context.addIssue({ code: 'custom', path: ['IMAGE_STORAGE_DIR'], message: 'is required when authenticated image routes are configured' })
+  const hasObjectStorage = Boolean(value.OBJECT_STORAGE_BUCKET && value.OBJECT_STORAGE_REGION)
+  const hasPartialObjectStorage = Boolean(value.OBJECT_STORAGE_BUCKET) !== Boolean(value.OBJECT_STORAGE_REGION)
+  if (hasPartialObjectStorage) {
+    context.addIssue({ code: 'custom', path: ['OBJECT_STORAGE_BUCKET'], message: 'bucket and region must be configured together' })
+  }
+  if (value.NODE_ENV === 'production' && !hasObjectStorage) {
+    context.addIssue({ code: 'custom', path: ['OBJECT_STORAGE_BUCKET'], message: 'S3-compatible bucket and region are required in production' })
+  }
+  if (hasCompleteOidcConfig && !value.IMAGE_STORAGE_DIR && !hasObjectStorage) {
+    context.addIssue({ code: 'custom', path: ['OBJECT_STORAGE_BUCKET'], message: 'S3-compatible bucket and region or IMAGE_STORAGE_DIR are required when authenticated image routes are configured' })
   }
   if (value.IMAGE_STORAGE_DIR && !isAbsolutePath(value.IMAGE_STORAGE_DIR)) {
     context.addIssue({ code: 'custom', path: ['IMAGE_STORAGE_DIR'], message: 'must be an absolute private storage path' })
+  }
+  if (value.OBJECT_STORAGE_ENDPOINT) {
+    const endpoint = new URL(value.OBJECT_STORAGE_ENDPOINT)
+    if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      context.addIssue({ code: 'custom', path: ['OBJECT_STORAGE_ENDPOINT'], message: 'must not contain credentials, query, or fragment' })
+    }
+    if (value.NODE_ENV === 'production' && endpoint.protocol !== 'https:') {
+      context.addIssue({ code: 'custom', path: ['OBJECT_STORAGE_ENDPOINT'], message: 'must use HTTPS in production' })
+    }
   }
   if ((value.NODE_ENV === 'production' || hasAnyOidcField) && !hasCompleteOidcConfig) {
     for (const [field, configured] of [
