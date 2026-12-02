@@ -1,4 +1,4 @@
-import { ANNOTATION_LABELS, type Annotation, type AnnotationLabel } from './types'
+import type { Annotation, AnnotationLabel } from './types'
 
 export const ANNOTATION_SCHEMA_VERSION = 1
 
@@ -96,5 +96,5 @@ function isPositiveFiniteNumber(value: unknown): value is number {
 }
 
 function isAnnotationLabel(value: unknown): value is AnnotationLabel {
-  return typeof value === 'string' && ANNOTATION_LABELS.includes(value as AnnotationLabel)
+  return typeof value === 'string' && /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,79}$/u.test(value.trim())
 }

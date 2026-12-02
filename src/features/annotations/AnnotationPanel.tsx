@@ -12,6 +12,8 @@ type AnnotationPanelProps = {
   onRedo: () => void
   canUndo: boolean
   canRedo: boolean
+  availableLabels?: string[]
+  labelColors?: Record<string, string>
 }
 
 export function AnnotationPanel({
@@ -25,6 +27,8 @@ export function AnnotationPanel({
   onRedo,
   canUndo,
   canRedo,
+  availableLabels = ANNOTATION_LABELS,
+  labelColors = {},
 }: AnnotationPanelProps) {
   return (
     <section className="annotation-panel" aria-labelledby="annotation-panel-title">
@@ -42,7 +46,7 @@ export function AnnotationPanel({
               value={activeLabel}
               onChange={(event) => onLabelChange(event.target.value as AnnotationLabel)}
             >
-              {ANNOTATION_LABELS.map((label) => <option key={label} value={label}>{label}</option>)}
+              {availableLabels.map((label) => <option key={label} value={label}>{label}</option>)}
             </select>
           </label>
           <Button
@@ -69,7 +73,7 @@ export function AnnotationPanel({
                 aria-pressed={annotation.id === selectedAnnotationId}
                 onClick={() => onSelect(annotation.id)}
               >
-                <span className={`annotation-color label-${annotation.label.toLowerCase()}`} aria-hidden="true" />
+                <span className={`annotation-color label-${annotation.label.toLowerCase()}`} style={{ backgroundColor: labelColors[annotation.label] }} aria-hidden="true" />
                 <span className="annotation-row-content">
                   <span className="annotation-row-label">{annotation.label}</span>
                   <span className="annotation-row-bounds">

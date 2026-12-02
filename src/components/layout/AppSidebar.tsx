@@ -22,7 +22,7 @@ export function AppSidebar({ activeSection, onNavigate }: AppSidebarProps) {
           <button key={item.id} className={`nav-item${activeSection === item.id ? ' nav-item-active' : ''}`} type="button" aria-label={item.label} title={item.label} aria-current={activeSection === item.id ? 'page' : undefined} onClick={() => onNavigate(item.id)}>
             <span className="nav-marker" aria-hidden="true">{item.symbol}</span>
             <span>{item.label}</span>
-            {['projects', 'datasets', 'analytics'].includes(item.id) && <span className="nav-concept">LOCAL</span>}
+            {item.id === 'analytics' && <span className="nav-concept">LOCAL</span>}
           </button>
         ))}
       </nav>

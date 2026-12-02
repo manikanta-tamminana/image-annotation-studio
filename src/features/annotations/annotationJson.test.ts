@@ -18,7 +18,7 @@ describe('annotation JSON', () => {
     expect(parseAnnotationExport(JSON.stringify(exported))).toEqual(exported)
   })
 
-  it('rejects malformed JSON, duplicate IDs, unsupported labels, and out-of-bounds boxes', () => {
+  it('rejects malformed JSON, duplicate IDs, unsafe labels, and out-of-bounds boxes', () => {
     expect(() => parseAnnotationExport('{')).toThrow('not valid JSON')
 
     const valid = createAnnotationExport('sample.png', 100, 80, [annotation])
@@ -26,12 +26,17 @@ describe('annotation JSON', () => {
       .toThrow('Duplicate annotation ID')
     expect(() => parseAnnotationExport(JSON.stringify({
       ...valid,
-      annotations: [{ ...annotation, label: 'Other' }],
+      annotations: [{ ...annotation, label: '///' }],
     }))).toThrow('unsupported label')
     expect(() => parseAnnotationExport(JSON.stringify({
       ...valid,
       annotations: [{ ...annotation, x: 90 }],
     }))).toThrow('extends beyond')
+  })
+
+  it('round trips custom project class names', () => {
+    const custom = { ...annotation, label: 'Paint damage' }
+    expect(parseAnnotationExport(JSON.stringify(createAnnotationExport('sample.png', 100, 80, [custom]))).annotations).toEqual([custom])
   })
 
   it('matches image dimensions exactly', () => {

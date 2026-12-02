@@ -21,7 +21,8 @@ describe('approved product shell', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }))
     expect(await screen.findByRole('heading', { name: 'Projects' })).toBeTruthy()
-    expect(screen.getByText(/shared projects require backend apis that are not connected yet/i)).toBeTruthy()
+    expect(screen.getByText(/shared workspace access is not configured/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /open local annotation studio/i })).toBeTruthy()
   })
 
   it('applies and remembers the selected theme', async () => {

@@ -33,7 +33,7 @@ export async function readSessionStatus(): Promise<SessionStatus> {
 
 /** Revoke the server session with its browser-readable, session-bound CSRF token. */
 export async function logoutSession(): Promise<void> {
-  const csrfToken = readCsrfCookie()
+  const csrfToken = readCsrfToken()
   if (!csrfToken) throw new Error('The session protection token is missing. Reload the page and try again.')
 
   const response = await fetch('/api/v1/session/logout', {
@@ -47,7 +47,7 @@ export async function logoutSession(): Promise<void> {
     : 'Could not sign out. Try again.')
 }
 
-function readCsrfCookie(): string | null {
+export function readCsrfToken(): string | null {
   const names = new Set(['ias_csrf', '__Host-ias_csrf'])
   const matches = document.cookie.split(';').map((part) => part.trim()).filter((part) => {
     const separator = part.indexOf('=')

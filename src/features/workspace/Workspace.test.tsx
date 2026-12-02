@@ -8,8 +8,16 @@ const persistence = vi.hoisted(() => ({
   loadSession: vi.fn<() => Promise<unknown>>(),
   saveSession: vi.fn<(...args: unknown[]) => Promise<void>>(),
 }))
+const apiMocks = vi.hoisted(() => ({
+  getImageContent: vi.fn(), getAnnotationSnapshot: vi.fn(), replaceAnnotationSnapshot: vi.fn(),
+}))
 
 vi.mock('../persistence/sessionDatabase', () => persistence)
+vi.mock('../auth/resourceClient', () => ({
+  ...apiMocks,
+  ResourceApiError: class ResourceApiError extends Error { status: number; constructor(message: string, status: number) { super(message); this.status = status } },
+  AnnotationConflictError: class AnnotationConflictError extends Error { status = 409; currentRevision?: number; constructor(message: string, currentRevision?: number) { super(message); this.currentRevision = currentRevision } },
+}))
 vi.mock('../canvas/ImageCanvas', () => ({
   ImageCanvas: (props: {
     annotations: Array<{ id: string; label: string }>
@@ -40,6 +48,9 @@ describe('Workspace', () => {
     persistence.loadSession.mockResolvedValue(null)
     persistence.saveSession.mockResolvedValue(undefined)
     persistence.clearSession.mockResolvedValue(undefined)
+    apiMocks.getImageContent.mockResolvedValue(new Blob(['image'], { type: 'image/png' }))
+    apiMocks.getAnnotationSnapshot.mockResolvedValue({ imageId: 'image-1', revision: 0, annotations: [] })
+    apiMocks.replaceAnnotationSnapshot.mockResolvedValue({ imageId: 'image-1', revision: 1, annotations: [] })
     vi.stubGlobal('Image', TestImage)
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
     vi.stubGlobal('URL', { ...URL, createObjectURL: vi.fn((file: Blob) => `blob:${(file as File).name?.includes('broken') ? 'broken' : 'good'}`), revokeObjectURL: vi.fn() })
@@ -119,5 +130,41 @@ describe('Workspace', () => {
     await screen.findByText('Your canvas is ready')
     fireEvent.click(screen.getByRole('button', { name: 'Clear session' }))
     expect((await screen.findByRole('alert')).textContent).toContain('Cannot clear storage')
+  })
+
+  it('loads shared image snapshots and saves edits with server-issued digest and class IDs', async () => {
+    vi.mocked(apiMocks.getImageContent).mockResolvedValue(new Blob(['remote image'], { type: 'image/png' }))
+    const remoteImage = {
+      image: { id: 'image-1', projectId: 'project-1', datasetId: 'dataset-1', originalFilename: 'shared.png', mediaType: 'image/png' as const, byteSize: 12, width: 100, height: 80, sha256: 'a'.repeat(64), createdAt: '2026-12-02T00:00:00Z' },
+      classes: [{ id: 'class-1', projectId: 'project-1', name: 'Scratch', color: '#e27636' }],
+    }
+    render(<Workspace remoteImage={remoteImage} />)
+    expect(await screen.findByTestId('canvas-controls')).toBeTruthy()
+    expect(apiMocks.getAnnotationSnapshot).toHaveBeenCalledWith('image-1')
+    fireEvent.click(screen.getByRole('button', { name: 'Draw test box' }))
+    await waitFor(() => expect(apiMocks.replaceAnnotationSnapshot).toHaveBeenCalledWith('image-1', {
+      expectedRevision: 0, sourceSha256: 'a'.repeat(64),
+      annotations: [expect.objectContaining({ classId: 'class-1', x: 2, y: 3, width: 10, height: 8 })],
+    }), { timeout: 3000 })
+    expect(await screen.findByText('Shared revision 1')).toBeTruthy()
+  })
+
+  it('preserves a local draft and offers explicit reload after a revision conflict', async () => {
+    const conflict = new (await import('../auth/resourceClient')).AnnotationConflictError('Revision changed.', 4)
+    apiMocks.replaceAnnotationSnapshot.mockRejectedValue(conflict)
+    apiMocks.getAnnotationSnapshot.mockResolvedValueOnce({ imageId: 'image-1', revision: 0, annotations: [] }).mockResolvedValue({ imageId: 'image-1', revision: 4, annotations: [] })
+    const remoteImage = {
+      image: { id: 'image-1', projectId: 'project-1', datasetId: 'dataset-1', originalFilename: 'shared.png', mediaType: 'image/png' as const, byteSize: 12, width: 100, height: 80, sha256: 'a'.repeat(64), createdAt: '2026-12-02T00:00:00Z' },
+      classes: [{ id: 'class-1', projectId: 'project-1', name: 'Scratch', color: '#e27636' }],
+    }
+    render(<Workspace remoteImage={remoteImage} />)
+    await screen.findByTestId('canvas-controls')
+    fireEvent.click(screen.getByRole('button', { name: 'Draw test box' }))
+    expect(await screen.findByRole('button', { name: 'Reload shared version' }, { timeout: 3000 })).toBeTruthy()
+    expect(persistence.saveSession).toHaveBeenCalled()
+    expect(document.querySelector('.annotation-row-label')?.textContent).toBe('Scratch')
+    fireEvent.click(screen.getByRole('button', { name: 'Reload shared version' }))
+    await waitFor(() => expect(apiMocks.getAnnotationSnapshot).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText('Shared revision 4')).toBeTruthy()
   })
 })

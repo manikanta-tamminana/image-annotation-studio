@@ -6,12 +6,17 @@ import type { Annotation, AnnotationBounds, AnnotationLabel } from '../annotatio
 import { ImageCanvas } from '../canvas/ImageCanvas'
 import { clearSession, loadSession, saveSession } from '../persistence/sessionDatabase'
 import { annotationHistoryReducer, initialAnnotationHistory } from './annotationHistory'
+import type { RemoteWorkspaceImage } from '../../App'
+import { AnnotationConflictError, getAnnotationSnapshot, getImageContent, replaceAnnotationSnapshot, ResourceApiError } from '../auth/resourceClient'
+
+const noOp = () => undefined
 
 type LoadedImage = {
   requestId: number
   element: HTMLImageElement
   filename: string
   blob: Blob
+  remoteImageId?: string
 }
 
 const supportedMimeTypes = new Set(['image/png', 'image/jpeg'])
@@ -24,7 +29,7 @@ function isSupportedImage(file: File) {
   return supportedMimeTypes.has(file.type) || (!file.type && supportedExtensions.test(file.name))
 }
 
-export function Workspace() {
+export function Workspace({ remoteImage = null, onSessionExpired = noOp }: { remoteImage?: RemoteWorkspaceImage | null; onSessionExpired?: () => void }) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
   const activeObjectUrlRef = useRef<string | null>(null)
@@ -41,6 +46,12 @@ export function Workspace() {
   const [annotationHistory, dispatchAnnotationHistory] = useReducer(annotationHistoryReducer, initialAnnotationHistory)
   const { annotations, selectedAnnotationId } = annotationHistory.present
   const [activeLabel, setActiveLabel] = useState<AnnotationLabel>('Scratch')
+  const [remoteRevision, setRemoteRevision] = useState<number | null>(null)
+  const [remoteReadyId, setRemoteReadyId] = useState('')
+  const [remoteConflict, setRemoteConflict] = useState(false)
+  const remoteRevisionRef = useRef<number | null>(null)
+  const remoteSavedSignatureRef = useRef<string | null>(null)
+  const remoteSaveInFlightRef = useRef(false)
 
   useEffect(() => {
     function handleAnnotationShortcuts(event: KeyboardEvent) {
@@ -73,6 +84,7 @@ export function Workspace() {
   }, [])
 
   useEffect(() => {
+    if (remoteImage) { setIsRestoring(false); return }
     let cancelled = false
     const requestId = ++loadRequestRef.current
 
@@ -120,7 +132,70 @@ export function Workspace() {
     })
 
     return () => { cancelled = true }
-  }, [])
+  }, [remoteImage])
+
+  useEffect(() => {
+    if (!remoteImage) {
+      setRemoteRevision(null)
+      remoteRevisionRef.current = null
+      setRemoteReadyId('')
+      remoteSavedSignatureRef.current = null
+      return
+    }
+    let cancelled = false
+    const requestId = ++loadRequestRef.current
+    setIsRestoring(true)
+    setIsLoading(true)
+    setSessionFeedback({ kind: 'success', message: `Loading ${remoteImage.image.originalFilename} from the shared dataset…` })
+    void Promise.all([getImageContent(remoteImage.image.id, remoteImage.image.mediaType), getAnnotationSnapshot(remoteImage.image.id)]).then(([blob, snapshot]) => {
+      if (cancelled || requestId !== loadRequestRef.current) return
+      const classById = new Map(remoteImage.classes.map((annotationClass) => [annotationClass.id, annotationClass]))
+      const mapped = snapshot.annotations.map((annotation) => {
+        const annotationClass = classById.get(annotation.classId)
+        if (!annotationClass) throw new Error('An annotation uses a class that is not active in this project. Preserve/export the local copy and review project classes.')
+        return { ...annotation, label: annotationClass.name }
+      })
+      const objectUrl = URL.createObjectURL(blob)
+      activeObjectUrlRef.current = objectUrl
+      const image = new Image()
+      image.onload = () => {
+        URL.revokeObjectURL(objectUrl)
+        if (activeObjectUrlRef.current === objectUrl) activeObjectUrlRef.current = null
+        if (cancelled || requestId !== loadRequestRef.current) return
+        if (image.naturalWidth !== remoteImage.image.width || image.naturalHeight !== remoteImage.image.height) {
+          setError('The downloaded image dimensions do not match the trusted dataset record.')
+          setIsLoading(false); setIsRestoring(false); return
+        }
+        const record = { requestId, element: image, filename: remoteImage.image.originalFilename, blob, remoteImageId: remoteImage.image.id }
+        setLoadedImage(record)
+        dispatchAnnotationHistory({ type: 'replace', snapshot: { annotations: mapped, selectedAnnotationId: null } })
+        const signature = JSON.stringify(mapped)
+        setRemoteRevision(snapshot.revision)
+        remoteRevisionRef.current = snapshot.revision
+        remoteSavedSignatureRef.current = signature
+        setRemoteReadyId(remoteImage.image.id)
+        setActiveLabel(mapped[0]?.label ?? remoteImage.classes[0]?.name ?? 'Scratch')
+        setRemoteConflict(false)
+        setPersistenceEnabled(true)
+        setIsLoading(false); setIsRestoring(false); setError(null)
+        setSessionFeedback({ kind: 'success', message: `Shared image loaded at revision ${snapshot.revision}. Changes save locally and sync to the shared workspace.` })
+      }
+      image.onerror = () => {
+        URL.revokeObjectURL(objectUrl)
+        if (activeObjectUrlRef.current === objectUrl) activeObjectUrlRef.current = null
+        if (cancelled || requestId !== loadRequestRef.current) return
+        setError('The shared image could not be decoded in this browser.')
+        setIsLoading(false); setIsRestoring(false)
+      }
+      image.src = objectUrl
+    }).catch((cause: unknown) => {
+      if (cancelled || requestId !== loadRequestRef.current) return
+      if (cause instanceof ResourceApiError && cause.status === 401) { onSessionExpired(); setSessionFeedback({ kind: 'error', message: 'Your sign-in has expired. The local annotation session remains available.' }) }
+      else setSessionFeedback({ kind: 'error', message: errorMessage(cause, 'Could not load the shared image or annotation snapshot.') })
+      setIsLoading(false); setIsRestoring(false)
+    })
+    return () => { cancelled = true; loadRequestRef.current += 1 }
+  }, [onSessionExpired, remoteImage])
 
   useEffect(() => {
     if (!loadedImage || !persistenceEnabled || isRestoring) return
@@ -151,6 +226,41 @@ export function Workspace() {
       saveRequestRef.current += 1
     }
   }, [loadedImage, annotations, persistenceEnabled, isRestoring])
+
+  useEffect(() => {
+    if (!remoteImage || remoteReadyId !== remoteImage.image.id || remoteRevisionRef.current === null || !loadedImage || loadedImage.remoteImageId !== remoteImage.image.id || isRestoring) return
+    const signature = JSON.stringify(annotations)
+    if (signature === remoteSavedSignatureRef.current) return
+    const timer = window.setTimeout(async () => {
+      if (remoteSaveInFlightRef.current) return
+      remoteSaveInFlightRef.current = true
+      try {
+        await pendingSaveRef.current?.catch(() => undefined)
+        const classIdByName = new Map(remoteImage.classes.map((annotationClass) => [annotationClass.name, annotationClass.id]))
+        const serverAnnotations = annotations.map(({ id, label, x, y, width, height }) => {
+          const classId = classIdByName.get(label)
+          if (!classId) throw new Error(`The class “${label}” is unavailable in this project. The local draft is preserved.`)
+          return { id, classId, x, y, width, height }
+        })
+        const saved = await replaceAnnotationSnapshot(remoteImage.image.id, { expectedRevision: remoteRevisionRef.current!, sourceSha256: remoteImage.image.sha256, annotations: serverAnnotations })
+        remoteSavedSignatureRef.current = signature
+        remoteRevisionRef.current = saved.revision
+        setRemoteRevision(saved.revision)
+        setSessionFeedback({ kind: 'success', message: `Shared annotations saved at revision ${saved.revision}; a local copy is also stored in this browser.` })
+      } catch (cause) {
+        if (cause instanceof AnnotationConflictError && cause.currentRevision !== undefined) {
+          setRemoteConflict(true)
+          setSessionFeedback({ kind: 'error', message: `Another editor saved revision ${cause.currentRevision}. Your draft remains saved locally; export it or reload the server version to resolve the conflict.` })
+        } else {
+          if (cause instanceof ResourceApiError && cause.status === 401) { onSessionExpired(); setSessionFeedback({ kind: 'error', message: 'Your sign-in expired. Your annotation draft remains saved locally.' }) }
+          else setSessionFeedback({ kind: 'error', message: errorMessage(cause, 'Shared save failed. Your annotation draft remains saved locally.') })
+        }
+      } finally {
+        remoteSaveInFlightRef.current = false
+      }
+    }, 700)
+    return () => window.clearTimeout(timer)
+  }, [annotations, isRestoring, loadedImage, onSessionExpired, remoteImage, remoteReadyId, remoteRevision])
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0]
@@ -192,6 +302,28 @@ export function Workspace() {
       setError('This image could not be opened. Try another PNG or JPEG file.')
     }
     image.src = objectUrl
+  }
+
+  async function reloadSharedAnnotations() {
+    if (!remoteImage) return
+    try {
+      const snapshot = await getAnnotationSnapshot(remoteImage.image.id)
+      const classById = new Map(remoteImage.classes.map((annotationClass) => [annotationClass.id, annotationClass]))
+      const mapped = snapshot.annotations.map((annotation) => {
+        const annotationClass = classById.get(annotation.classId)
+        if (!annotationClass) throw new Error('The shared revision includes an unavailable project class.')
+        return { ...annotation, label: annotationClass.name }
+      })
+      dispatchAnnotationHistory({ type: 'replace', snapshot: { annotations: mapped, selectedAnnotationId: null } })
+      const signature = JSON.stringify(mapped)
+      remoteSavedSignatureRef.current = signature
+      remoteRevisionRef.current = snapshot.revision
+      setRemoteRevision(snapshot.revision)
+      setRemoteConflict(false)
+      setSessionFeedback({ kind: 'success', message: `Reloaded shared revision ${snapshot.revision}.` })
+    } catch (cause) {
+      setSessionFeedback({ kind: 'error', message: errorMessage(cause, 'Could not reload the shared revision.') })
+    }
   }
 
   function handleClearImage() {
@@ -396,6 +528,7 @@ export function Workspace() {
             annotations={annotations}
             selectedAnnotationId={selectedAnnotationId}
             activeLabel={activeLabel}
+            labelColors={Object.fromEntries((remoteImage?.classes ?? []).map((annotationClass) => [annotationClass.name, annotationClass.color]))}
             onCreateAnnotation={handleCreateAnnotation}
             onUpdateAnnotation={handleUpdateAnnotation}
             onSelectAnnotation={(id) => dispatchAnnotationHistory({ type: 'select', id })}
@@ -413,6 +546,7 @@ export function Workspace() {
       <div className="session-toolbar" aria-label="Session and annotation file controls">
         <div className="session-toolbar-copy">
           <strong>Session</strong>
+          {remoteRevision !== null && loadedImage?.remoteImageId === remoteImage?.image.id && <span className="session-feedback">Shared revision {remoteRevision}</span>}
           {sessionFeedback && (
             <span className={sessionFeedback.kind === 'error' ? 'session-feedback session-feedback-error' : 'session-feedback'} role={sessionFeedback.kind === 'error' ? 'alert' : 'status'}>
               {sessionFeedback.message}
@@ -420,6 +554,7 @@ export function Workspace() {
           )}
         </div>
         <div className="session-toolbar-actions">
+          {remoteConflict && <Button variant="outlined" size="small" onClick={() => void reloadSharedAnnotations()}>Reload shared version</Button>}
           <input
             ref={importInputRef}
             className="visually-hidden"
@@ -455,6 +590,8 @@ export function Workspace() {
           onRedo={() => dispatchAnnotationHistory({ type: 'redo' })}
           canUndo={annotationHistory.past.length > 0}
           canRedo={annotationHistory.future.length > 0}
+          availableLabels={remoteImage?.classes.map((annotationClass) => annotationClass.name)}
+          labelColors={Object.fromEntries((remoteImage?.classes ?? []).map((annotationClass) => [annotationClass.name, annotationClass.color]))}
         />
       )}
     </section>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CssBaseline, ThemeProvider, createTheme } from '@mui/material'
 import { AppHeader, type ThemeMode } from './components/layout/AppHeader'
 import { AppSidebar, type AppSection } from './components/layout/AppSidebar'
@@ -7,6 +7,9 @@ import { OverviewPage } from './features/overview/OverviewPage'
 import { CollectionPage } from './features/overview/CollectionPage'
 import { Workspace } from './features/workspace/Workspace'
 import { logoutSession, readSessionStatus, type SessionStatus } from './features/auth/sessionClient'
+import type { AnnotationClassSummary, ImageSummary } from './features/auth/resourceClient'
+
+export type RemoteWorkspaceImage = { image: ImageSummary; classes: AnnotationClassSummary[] }
 
 function readSavedTheme(): ThemeMode {
   try {
@@ -28,6 +31,8 @@ export default function App() {
   const [section, setSection] = useState<AppSection>(readInitialSection)
   const [sessionStatus, setSessionStatus] = useState<SessionStatus>({ kind: 'checking' })
   const [sessionError, setSessionError] = useState<string | null>(null)
+  const [remoteImage, setRemoteImage] = useState<RemoteWorkspaceImage | null>(null)
+  const handleSessionExpired = useCallback(() => setSessionStatus({ kind: 'signed-out' }), [])
 
   useEffect(() => {
     document.documentElement.dataset.theme = themeMode
@@ -64,6 +69,7 @@ export default function App() {
   }), [themeMode])
 
   function navigate(nextSection: AppSection) {
+    if (nextSection !== 'workspace') setRemoteImage(null)
     setSection(nextSection)
     window.history.replaceState(null, '', nextSection === 'landing' ? '#home' : `#${nextSection}`)
     const reducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -91,11 +97,11 @@ export default function App() {
           <div className="app-body">
             <AppSidebar activeSection={section} onNavigate={navigate} />
             <main className="main-content" id="main-content" key={section}>
-              {section === 'workspace' && <Workspace />}
+              {section === 'workspace' && <Workspace remoteImage={remoteImage} onSessionExpired={handleSessionExpired} />}
               {section === 'overview' && <OverviewPage onOpenWorkspace={() => navigate('workspace')} />}
-              {section === 'projects' && <CollectionPage kind="projects" onOpenWorkspace={() => navigate('workspace')} />}
-              {section === 'datasets' && <CollectionPage kind="datasets" onOpenWorkspace={() => navigate('workspace')} />}
-              {section === 'analytics' && <CollectionPage kind="analytics" onOpenWorkspace={() => navigate('workspace')} />}
+              {section === 'projects' && <CollectionPage kind="projects" sessionStatus={sessionStatus} onOpenWorkspace={() => { setRemoteImage(null); navigate('workspace') }} onOpenProjects={() => navigate('projects')} onSessionExpired={handleSessionExpired} onOpenImage={(image, classes) => { setRemoteImage({ image, classes }); navigate('workspace') }} />}
+              {section === 'datasets' && <CollectionPage kind="datasets" sessionStatus={sessionStatus} onOpenWorkspace={() => { setRemoteImage(null); navigate('workspace') }} onOpenProjects={() => navigate('projects')} onSessionExpired={handleSessionExpired} onOpenImage={(image, classes) => { setRemoteImage({ image, classes }); navigate('workspace') }} />}
+              {section === 'analytics' && <CollectionPage kind="analytics" sessionStatus={sessionStatus} onOpenWorkspace={() => { setRemoteImage(null); navigate('workspace') }} onOpenProjects={() => navigate('projects')} onSessionExpired={handleSessionExpired} onOpenImage={() => undefined} />}
             </main>
           </div>
         )}

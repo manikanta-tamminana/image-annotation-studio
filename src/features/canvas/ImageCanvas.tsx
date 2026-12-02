@@ -12,6 +12,7 @@ type ImageCanvasProps = {
   onCreateAnnotation: (bounds: AnnotationBounds) => void
   onUpdateAnnotation: (id: string, bounds: AnnotationBounds) => void
   onSelectAnnotation: (id: string | null) => void
+  labelColors?: Record<string, string>
 }
 
 type Size = { width: number; height: number }
@@ -39,6 +40,7 @@ export function ImageCanvas({
   onCreateAnnotation,
   onUpdateAnnotation,
   onSelectAnnotation,
+  labelColors = {},
 }: ImageCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const frameRef = useRef<HTMLDivElement>(null)
@@ -130,18 +132,18 @@ export function ImageCanvas({
       ...visibleAnnotations.filter((annotation) => annotation.id === selectedAnnotationId),
     ]
     for (const annotation of drawOrder) {
-      drawAnnotation(context, canvas, annotation, annotation.id === selectedAnnotationId)
+      drawAnnotation(context, canvas, annotation, annotation.id === selectedAnnotationId, labelColors)
     }
 
     if (preview) {
       context.save()
-      context.strokeStyle = ANNOTATION_COLORS[activeLabel]
+      context.strokeStyle = labelColors[activeLabel] ?? ANNOTATION_COLORS[activeLabel] ?? '#277ca8'
       context.lineWidth = Math.max(2, canvas.width / 800)
       context.setLineDash([8, 5])
       context.strokeRect(preview.x, preview.y, preview.width, preview.height)
       context.restore()
     }
-  }, [image, annotations, selectedAnnotationId, preview, editPreview, activeLabel, canvasSize.width])
+  }, [image, annotations, selectedAnnotationId, preview, editPreview, activeLabel, canvasSize.width, labelColors])
 
   const zoomAtPoint = useCallback((factor: number, clientX: number, clientY: number) => {
     const frame = frameRef.current
@@ -538,8 +540,9 @@ function drawAnnotation(
   canvas: HTMLCanvasElement,
   annotation: Annotation,
   selected: boolean,
+  labelColors: Record<string, string>,
 ) {
-  const labelColor = ANNOTATION_COLORS[annotation.label]
+  const labelColor = labelColors[annotation.label] ?? ANNOTATION_COLORS[annotation.label] ?? '#277ca8'
   const fontSize = Math.max(12, canvas.width / 100)
   const padding = Math.ceil(fontSize * 0.4)
   const labelHeight = fontSize + padding * 2

@@ -1,4 +1,4 @@
-export type AnnotationLabel = 'Scratch' | 'Crack' | 'Defect'
+export type AnnotationLabel = string
 
 export type Annotation = {
   id: string
@@ -13,7 +13,7 @@ export type AnnotationBounds = Pick<Annotation, 'x' | 'y' | 'width' | 'height'>
 
 export const ANNOTATION_LABELS: AnnotationLabel[] = ['Scratch', 'Crack', 'Defect']
 
-export const ANNOTATION_COLORS: Record<AnnotationLabel, string> = {
+export const ANNOTATION_COLORS: Record<string, string> = {
   Scratch: '#e27636',
   Crack: '#bd4e71',
   Defect: '#277ca8',
