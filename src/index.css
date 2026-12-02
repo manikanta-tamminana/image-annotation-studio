@@ -226,3 +226,20 @@ a { color: inherit; text-decoration: none; }
 .resource-image-row strong { overflow: hidden; color: var(--ink); text-overflow: ellipsis; white-space: nowrap; }
 .resource-image-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 700px) { .resource-image-row { grid-template-columns: minmax(0, 1fr) auto; } .resource-image-row code { grid-column: 1 / -1; } }
+
+.resource-members-panel { margin: -15px 0 24px; }
+.resource-member-list { display: grid; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.resource-member-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.resource-member-row > div { display: grid; gap: 4px; min-width: 140px; }
+.resource-member-row strong { color: var(--ink); font-size: 11px; }
+.resource-member-row small, .resource-member-add small { color: var(--muted); font-size: 9px; }
+.resource-member-role, .resource-member-current-role { color: var(--muted); font-size: 9px; text-transform: capitalize; }
+.resource-member-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.resource-member-actions select, .resource-member-add select, .resource-member-add input { min-height: 34px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); background: var(--surface); font: inherit; font-size: 10px; }
+.resource-member-actions button { min-height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; color: var(--ink-soft); background: var(--surface); font: inherit; font-size: 9px; cursor: pointer; }
+.resource-member-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.resource-member-add { display: grid; grid-template-columns: auto minmax(180px, 1fr) auto auto auto; align-items: center; gap: 9px; margin-top: 9px; padding-top: 12px; border-top: 1px solid var(--line); }
+.resource-member-add label { color: var(--ink-soft); font-size: 9px; }
+.resource-member-add small { grid-column: 1 / -1; }
+.resource-member-actions select:focus-visible, .resource-member-add select:focus-visible, .resource-member-add input:focus-visible, .resource-member-actions button:focus-visible { outline: 3px solid color-mix(in srgb, var(--brand) 38%, transparent); outline-offset: 2px; }
+@media (max-width: 760px) { .resource-member-row { align-items: flex-start; flex-direction: column; }.resource-member-actions { width: 100%; }.resource-member-add { grid-template-columns: 1fr; }.resource-member-add small { grid-column: auto; } }

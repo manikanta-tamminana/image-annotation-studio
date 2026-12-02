@@ -9,6 +9,10 @@ import {
   updateProject,
   updateDataset,
   updateClass,
+  listWorkspaceMembers,
+  addWorkspaceMember,
+  updateWorkspaceMemberRole,
+  removeWorkspaceMember,
   listClasses,
   listAllClasses,
   listDatasetImages,
@@ -21,6 +25,8 @@ import {
   type DatasetSummary,
   type ProjectSummary,
   type WorkspaceSummary,
+  type WorkspaceMemberSummary,
+  type AssignableWorkspaceRole,
   type ImageSummary,
 } from '../auth/resourceClient'
 
@@ -64,6 +70,12 @@ export function ResourceCollection({ kind, sessionStatus, onOpenWorkspace, onOpe
   const [editClassName, setEditClassName] = useState('')
   const [editClassColor, setEditClassColor] = useState('#277ca8')
   const [editWorkspaceName, setEditWorkspaceName] = useState('')
+  const [membersWorkspaceId, setMembersWorkspaceId] = useState<string | null>(null)
+  const [membersByWorkspace, setMembersByWorkspace] = useState<Record<string, WorkspaceMemberSummary[]>>({})
+  const [membersLoadingId, setMembersLoadingId] = useState<string | null>(null)
+  const [memberRoleDrafts, setMemberRoleDrafts] = useState<Record<string, AssignableWorkspaceRole>>({})
+  const [newMemberId, setNewMemberId] = useState('')
+  const [newMemberRole, setNewMemberRole] = useState<AssignableWorkspaceRole>('annotator')
   const [classLoadingId, setClassLoadingId] = useState<string | null>(null)
   const [imageDatasetId, setImageDatasetId] = useState<string | null>(null)
   const [imagesByDataset, setImagesByDataset] = useState<Record<string, ImageSummary[]>>({})
@@ -125,6 +137,10 @@ export function ResourceCollection({ kind, sessionStatus, onOpenWorkspace, onOpe
 
   async function submit(event: FormEvent<HTMLFormElement>, operation: () => Promise<unknown>, success: string) {
     event.preventDefault()
+    await perform(operation, success)
+  }
+
+  async function perform(operation: () => Promise<unknown>, success: string) {
     setBusy(true)
     setError(null)
     setNotice(null)
@@ -174,6 +190,21 @@ export function ResourceCollection({ kind, sessionStatus, onOpenWorkspace, onOpe
       if (cause instanceof ResourceApiError && cause.status === 401) onSessionExpired()
       setError(cause instanceof ResourceApiError ? cause.message : 'Could not load dataset images. Try again.')
     } finally { setImageLoadingId(null) }
+  }
+
+  async function toggleMembers(workspace: WorkspaceSummary) {
+    if (membersWorkspaceId === workspace.id) { setMembersWorkspaceId(null); return }
+    setMembersWorkspaceId(workspace.id)
+    if (membersByWorkspace[workspace.id]) return
+    setMembersLoadingId(workspace.id)
+    setError(null)
+    try {
+      const members = await listWorkspaceMembers(workspace.id)
+      setMembersByWorkspace((current) => ({ ...current, [workspace.id]: members }))
+    } catch (cause) {
+      if (cause instanceof ResourceApiError && cause.status === 401) onSessionExpired()
+      setError(cause instanceof ResourceApiError ? cause.message : 'Could not load workspace members. Try again.')
+    } finally { setMembersLoadingId(null) }
   }
 
   async function uploadImage(datasetId: string, file: File | undefined) {
@@ -276,6 +307,45 @@ export function ResourceCollection({ kind, sessionStatus, onOpenWorkspace, onOpe
             <label htmlFor="edit-workspace-name">Rename workspace</label><input id="edit-workspace-name" maxLength={120} required value={editWorkspaceName || (workspaces.find((workspace) => workspace.id === viewWorkspaceId)?.name ?? '')} onChange={(event) => setEditWorkspaceName(event.target.value)} />
             <button type="submit" disabled={busy || !(editWorkspaceName || workspaces.find((workspace) => workspace.id === viewWorkspaceId)?.name)?.trim()}>Save workspace</button>
           </form>}
+          {workspaces.find((workspace) => workspace.id === viewWorkspaceId && canManage(workspace)) && <div className="resource-members-panel">
+            <button type="button" className="resource-text-action" aria-expanded={membersWorkspaceId === viewWorkspaceId} onClick={() => { const workspace = workspaces.find((entry) => entry.id === viewWorkspaceId); if (workspace) void toggleMembers(workspace) }}>
+              {membersWorkspaceId === viewWorkspaceId ? 'Hide members' : 'Manage members'}
+            </button>
+            {membersWorkspaceId === viewWorkspaceId && <section className="resource-member-list" aria-label="Workspace members">
+              {membersLoadingId === viewWorkspaceId && <p role="status">Loading workspace members…</p>}
+              {(membersByWorkspace[viewWorkspaceId] ?? []).map((member) => {
+                const isOwner = workspaces.find((entry) => entry.id === viewWorkspaceId)?.role === 'owner'
+                return <article className="resource-member-row" key={member.userId}>
+                  <div><strong>{member.displayName}</strong><small>Joined {formatDate(member.joinedAt)}</small></div>
+                  {isOwner && member.role !== 'owner' ? <form className="resource-member-actions" aria-label={`Manage ${member.displayName}`} onSubmit={(event) => void submit(event, async () => {
+                    const updated = await updateWorkspaceMemberRole(viewWorkspaceId, member.userId, memberRoleDrafts[member.userId] ?? member.role as AssignableWorkspaceRole)
+                    setMembersByWorkspace((current) => ({ ...current, [viewWorkspaceId]: (current[viewWorkspaceId] ?? []).map((entry) => entry.userId === updated.userId ? updated : entry) }))
+                  }, `${member.displayName}'s role updated.`)}>
+                    <span className="resource-member-current-role">{member.role}</span>
+                    <label className="sr-only" htmlFor={`member-role-${member.userId}`}>Role for {member.displayName}</label>
+                    <select id={`member-role-${member.userId}`} value={memberRoleDrafts[member.userId] ?? member.role} onChange={(event) => setMemberRoleDrafts((current) => ({ ...current, [member.userId]: event.target.value as AssignableWorkspaceRole }))}>
+                      <option value="admin">Admin</option><option value="annotator">Annotator</option><option value="reviewer">Reviewer</option>
+                    </select>
+                    <button type="submit" disabled={busy || (memberRoleDrafts[member.userId] ?? member.role) === member.role}>Save role</button>
+                    <button type="button" className="resource-secondary-action" aria-label={`Remove ${member.displayName}`} disabled={busy} onClick={() => void perform(async () => {
+                      await removeWorkspaceMember(viewWorkspaceId, member.userId)
+                      setMembersByWorkspace((current) => ({ ...current, [viewWorkspaceId]: (current[viewWorkspaceId] ?? []).filter((entry) => entry.userId !== member.userId) }))
+                    }, `${member.displayName} removed from the workspace.`)}>Remove</button>
+                  </form> : <span className="resource-member-role">{member.role}</span>}
+                </article>
+              })}
+              {isOwnerWorkspace(workspaces, viewWorkspaceId) && <form className="resource-inline-form resource-member-add" aria-label="Add existing workspace member" onSubmit={(event) => void submit(event, async () => {
+                const added = await addWorkspaceMember(viewWorkspaceId, { userId: newMemberId.trim(), role: newMemberRole })
+                setMembersByWorkspace((current) => ({ ...current, [viewWorkspaceId]: [...(current[viewWorkspaceId] ?? []), added] }))
+                setNewMemberId('')
+              }, 'Existing account added to workspace.') }>
+                <label htmlFor="new-member-id">Existing account user ID</label><input id="new-member-id" required pattern="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}" value={newMemberId} onChange={(event) => setNewMemberId(event.target.value)} placeholder="UUID" />
+                <label htmlFor="new-member-role">Role</label><select id="new-member-role" value={newMemberRole} onChange={(event) => setNewMemberRole(event.target.value as AssignableWorkspaceRole)}><option value="admin">Admin</option><option value="annotator">Annotator</option><option value="reviewer">Reviewer</option></select>
+                <button type="submit" disabled={busy || !newMemberId.trim()}>Add existing account</button>
+                <small>Invitations and account search are not available; use the ID of an existing account.</small>
+              </form>}
+            </section>}
+          </div>}
           {workspaceNextCursor && <button type="button" className="resource-text-action" disabled={cursorLoading} onClick={() => void loadMore('workspaces')}>Load more workspaces</button>}
           {!projects.length && <div className="surface-card resource-empty"><strong>No projects yet</strong><p>Create a workspace, then add a project to establish its annotation classes.</p></div>}
           <div className="resource-card-list">{projects.map(({ project, workspace }) => (
@@ -380,6 +450,15 @@ export function ResourceAccessState({ sessionStatus }: { sessionStatus: SessionS
 
 function canManage(workspace: WorkspaceSummary) {
   return workspace.role === 'owner' || workspace.role === 'admin'
+}
+
+function isOwnerWorkspace(workspaces: WorkspaceSummary[], workspaceId: string) {
+  return workspaces.some((workspace) => workspace.id === workspaceId && workspace.role === 'owner')
+}
+
+function formatDate(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? 'date unavailable' : date.toLocaleDateString()
 }
 
 function formatBytes(size: number) {

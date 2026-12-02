@@ -2,6 +2,8 @@ import { readCsrfToken } from './sessionClient'
 
 export type WorkspaceRole = 'owner' | 'admin' | 'annotator' | 'reviewer'
 export type WorkspaceSummary = { id: string; name: string; role: WorkspaceRole }
+export type WorkspaceMemberSummary = { userId: string; displayName: string; role: WorkspaceRole; joinedAt: string }
+export type AssignableWorkspaceRole = Exclude<WorkspaceRole, 'owner'>
 export type ProjectSummary = { id: string; workspaceId: string; name: string; description: string }
 export type DatasetSummary = { id: string; projectId: string; name: string }
 export type AnnotationClassSummary = { id: string; projectId: string; name: string; color: string }
@@ -31,6 +33,25 @@ export class AnnotationConflictError extends ResourceApiError {
 export const listWorkspaces = (cursor?: string | null) => collection('/api/v1/workspaces', isWorkspace, cursor)
 export const createWorkspace = (name: string) => entity('/api/v1/workspaces', { name }, isWorkspace)
 export const updateWorkspace = (workspaceId: string, input: { name: string }) => patchEntity(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}`, input, isWorkspace)
+export const listWorkspaceMembers = async (workspaceId: string): Promise<WorkspaceMemberSummary[]> => {
+  const response = await requestResponse(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members`)
+  const value: unknown = await response.json().catch(() => null)
+  if (!Array.isArray(value) || !value.every(isWorkspaceMember)) throw new ResourceApiError('The workspace service returned an unexpected member list.', response.status, 'INVALID_RESPONSE')
+  return value
+}
+export const addWorkspaceMember = async (workspaceId: string, input: { userId: string; role: AssignableWorkspaceRole }): Promise<WorkspaceMemberSummary> => {
+  const value = await csrfMutation(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members`, 'POST', input)
+  if (!isWorkspaceMember(value)) throw new ResourceApiError('The workspace service returned an unexpected member.', 201, 'INVALID_RESPONSE')
+  return value
+}
+export const updateWorkspaceMemberRole = async (workspaceId: string, userId: string, role: AssignableWorkspaceRole): Promise<WorkspaceMemberSummary> => {
+  const value = await csrfMutation(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, 'PATCH', { role })
+  if (!isWorkspaceMember(value)) throw new ResourceApiError('The workspace service returned an unexpected member.', 200, 'INVALID_RESPONSE')
+  return value
+}
+export const removeWorkspaceMember = async (workspaceId: string, userId: string): Promise<void> => {
+  await csrfMutation(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(userId)}`, 'DELETE')
+}
 export const listProjects = (workspaceId: string, cursor?: string | null) => collection(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`, isProject, cursor)
 export const createProject = (workspaceId: string, input: { name: string; description: string }) => entity(`/api/v1/workspaces/${encodeURIComponent(workspaceId)}/projects`, input, isProject)
 export const updateProject = (projectId: string, input: { name?: string; description?: string }) => patchEntity(`/api/v1/projects/${encodeURIComponent(projectId)}`, input, isProject)
@@ -121,6 +142,18 @@ async function patchEntity<T>(path: string, body: unknown, isEntity: (value: unk
   return value
 }
 
+async function csrfMutation(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<unknown> {
+  const token = readCsrfToken()
+  if (!token) throw new ResourceApiError('Your session protection token is missing. Reload the page and try again.', 403, 'CSRF_MISSING')
+  const response = await requestResponse(path, {
+    method,
+    headers: { 'x-csrf-token': token, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  if (response.status === 204) return undefined
+  return response.json().catch(() => null)
+}
+
 async function collection<T>(path: string, isEntity: (value: unknown) => value is T, cursor?: string | null): Promise<CollectionResponse<T>> {
   const url = `${path}?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
   const value = await request<unknown>(url)
@@ -181,6 +214,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isWorkspace(value: unknown): value is WorkspaceSummary {
   return isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string' && isRole(value.role)
+}
+function isWorkspaceMember(value: unknown): value is WorkspaceMemberSummary {
+  return isRecord(value) && typeof value.userId === 'string' && typeof value.displayName === 'string' && isRole(value.role) && typeof value.joinedAt === 'string'
 }
 function isProject(value: unknown): value is ProjectSummary {
   return isRecord(value) && typeof value.id === 'string' && typeof value.workspaceId === 'string' && typeof value.name === 'string' && typeof value.description === 'string'

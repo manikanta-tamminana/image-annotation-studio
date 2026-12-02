@@ -5,6 +5,7 @@ import * as api from '../auth/resourceClient'
 
 vi.mock('../auth/resourceClient', () => ({
   createClass: vi.fn(), createDataset: vi.fn(), createProject: vi.fn(), createWorkspace: vi.fn(), updateClass: vi.fn(), updateDataset: vi.fn(), updateProject: vi.fn(), updateWorkspace: vi.fn(),
+  listWorkspaceMembers: vi.fn(), addWorkspaceMember: vi.fn(), updateWorkspaceMemberRole: vi.fn(), removeWorkspaceMember: vi.fn(),
   listClasses: vi.fn(), listAllClasses: vi.fn(), listDatasets: vi.fn(), listDatasetImages: vi.fn(), uploadDatasetImage: vi.fn(), listProjects: vi.fn(), listWorkspaces: vi.fn(),
   ResourceApiError: class ResourceApiError extends Error {
     status: number
@@ -38,6 +39,10 @@ beforeEach(() => {
   mocked.updateProject.mockResolvedValue(project)
   mocked.updateDataset.mockResolvedValue({ id: 'd-1', projectId: project.id, name: 'Batch 1' })
   mocked.updateClass.mockResolvedValue(savedClass)
+  mocked.listWorkspaceMembers.mockResolvedValue([])
+  mocked.addWorkspaceMember.mockResolvedValue({ userId: '123e4567-e89b-42d3-a456-426614174000', displayName: 'Sam Reviewer', role: 'reviewer', joinedAt: '2026-12-01T12:00:00.000Z' })
+  mocked.updateWorkspaceMemberRole.mockResolvedValue({ userId: '123e4567-e89b-42d3-a456-426614174001', displayName: 'Lee Annotator', role: 'annotator', joinedAt: '2026-12-01T12:00:00.000Z' })
+  mocked.removeWorkspaceMember.mockResolvedValue(undefined)
 })
 
 function renderProjects() {
@@ -90,6 +95,36 @@ describe('authenticated resource collection', () => {
     expect(screen.queryByRole('button', { name: 'Edit project' })).toBeNull()
     expect(screen.queryByLabelText('Rename workspace')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Manage classes' })).toBeNull()
+  })
+
+  it('loads the workspace roster and lets owners add, change, and remove members', async () => {
+    const memberId = '123e4567-e89b-42d3-a456-426614174001'
+    const member = { userId: memberId, displayName: 'Lee Annotator', role: 'reviewer' as const, joinedAt: '2026-12-01T12:00:00.000Z' }
+    mocked.listWorkspaceMembers.mockResolvedValueOnce([member])
+    renderProjects()
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage members' }))
+    expect(await screen.findByText('Lee Annotator')).toBeTruthy()
+    expect(mocked.listWorkspaceMembers).toHaveBeenCalledWith(workspace.id)
+    fireEvent.change(document.querySelector(`#member-role-${memberId}`)!, { target: { value: 'annotator' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save role' }))
+    await waitFor(() => expect(mocked.updateWorkspaceMemberRole).toHaveBeenCalledWith(workspace.id, memberId, 'annotator'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Lee Annotator' }))
+    await waitFor(() => expect(mocked.removeWorkspaceMember).toHaveBeenCalledWith(workspace.id, memberId))
+    fireEvent.change(screen.getByLabelText('Existing account user ID'), { target: { value: '123e4567-e89b-42d3-a456-426614174002' } })
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'admin' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add existing account' }))
+    await waitFor(() => expect(mocked.addWorkspaceMember).toHaveBeenCalledWith(workspace.id, { userId: '123e4567-e89b-42d3-a456-426614174002', role: 'admin' }))
+  })
+
+  it('allows admins to view the roster without owner-only membership mutations', async () => {
+    mocked.listWorkspaces.mockResolvedValue({ data: [{ ...workspace, role: 'admin' }] })
+    mocked.listWorkspaceMembers.mockResolvedValue([{ userId: '123e4567-e89b-42d3-a456-426614174001', displayName: 'Lee Annotator', role: 'annotator', joinedAt: '2026-12-01T12:00:00.000Z' }])
+    renderProjects()
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage members' }))
+    expect(await screen.findByText('Lee Annotator')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Add existing account' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save role' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Remove Lee Annotator' })).toBeNull()
   })
 
   it('creates a project only in a selected manageable workspace', async () => {

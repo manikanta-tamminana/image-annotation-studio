@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AnnotationConflictError, createClass, createProject, listWorkspaces, listAllClasses, ResourceApiError, uploadDatasetImage, listDatasetImages, getAnnotationSnapshot, replaceAnnotationSnapshot, updateWorkspace, updateProject, updateDataset, updateClass } from './resourceClient'
+import { AnnotationConflictError, createClass, createProject, listWorkspaces, listAllClasses, ResourceApiError, uploadDatasetImage, listDatasetImages, getAnnotationSnapshot, replaceAnnotationSnapshot, updateWorkspace, updateProject, updateDataset, updateClass, listWorkspaceMembers, addWorkspaceMember, updateWorkspaceMemberRole, removeWorkspaceMember } from './resourceClient'
 
 describe('resource API client', () => {
   afterEach(() => {
@@ -68,6 +68,27 @@ describe('resource API client', () => {
       ['/api/v1/projects/p-1', 'PATCH', { 'content-type': 'application/json', 'x-csrf-token': 'csrf-token' }, JSON.stringify({ name: 'Review', description: '' })],
       ['/api/v1/datasets/d-1', 'PATCH', { 'content-type': 'application/json', 'x-csrf-token': 'csrf-token' }, JSON.stringify({ name: 'Batch' })],
       ['/api/v1/classes/c-1', 'PATCH', { 'content-type': 'application/json', 'x-csrf-token': 'csrf-token' }, JSON.stringify({ name: 'Dent', color: '#123456' })],
+    ])
+  })
+
+  it('lists members and protects add, role update, and remove requests with CSRF', async () => {
+    document.cookie = 'ias_csrf=csrf-token; Path=/'
+    const member = { userId: '123e4567-e89b-42d3-a456-426614174000', displayName: 'Sam Reviewer', role: 'reviewer', joinedAt: '2026-12-01T12:00:00.000Z' }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json([member]))
+      .mockResolvedValueOnce(Response.json(member, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ ...member, role: 'annotator' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(listWorkspaceMembers('workspace-1')).resolves.toEqual([member])
+    await expect(addWorkspaceMember('workspace-1', { userId: member.userId, role: 'reviewer' })).resolves.toEqual(member)
+    await expect(updateWorkspaceMemberRole('workspace-1', member.userId, 'annotator')).resolves.toEqual({ ...member, role: 'annotator' })
+    await expect(removeWorkspaceMember('workspace-1', member.userId)).resolves.toBeUndefined()
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method, init?.headers, init?.body])).toEqual([
+      ['/api/v1/workspaces/workspace-1/members', undefined, undefined, undefined],
+      ['/api/v1/workspaces/workspace-1/members', 'POST', { 'x-csrf-token': 'csrf-token', 'content-type': 'application/json' }, JSON.stringify({ userId: member.userId, role: 'reviewer' })],
+      [`/api/v1/workspaces/workspace-1/members/${member.userId}`, 'PATCH', { 'x-csrf-token': 'csrf-token', 'content-type': 'application/json' }, JSON.stringify({ role: 'annotator' })],
+      [`/api/v1/workspaces/workspace-1/members/${member.userId}`, 'DELETE', { 'x-csrf-token': 'csrf-token' }, undefined],
     ])
   })
 
