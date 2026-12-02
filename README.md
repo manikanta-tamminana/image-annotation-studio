@@ -24,6 +24,7 @@ Screenshots are not included yet. Add captures from the verified desktop and mob
 - Tailwind CSS 4
 - Vitest, Testing Library, jsdom, and fake-indexeddb for frontend tests
 - Fastify 5, PostgreSQL (`pg`), and Zod for the separate backend foundation
+- Sharp for bounded PNG/JPEG validation and metadata extraction in authenticated image uploads
 
 ## Project structure
 
@@ -94,9 +95,9 @@ A separate TypeScript API package lives in `server/`. Health routes are always a
 - `GET /api/v1/health/live` — process liveness.
 - `GET /api/v1/health/ready` — PostgreSQL and the user-session schema readiness.
 
-When PostgreSQL migrations and the complete OIDC configuration are present, the API also mounts OIDC login/callback, session/logout, authenticated workspace/project/dataset/class list/create routes, and image annotation snapshot routes. Workspace and project data are membership-scoped; only workspace owners/admins can create projects, datasets, and classes. New projects receive the three existing annotation labels as stable classes. Annotation writes are workspace scoped, use `expectedRevision`, compare `sourceSha256` against the image digest, and require the configured Origin plus `x-csrf-token`. The browser workspace is not yet connected to these routes.
+When PostgreSQL migrations and the complete OIDC configuration are present, the API also mounts OIDC login/callback, session/logout, authenticated workspace/project/dataset/class list/create routes, private image list/upload/content routes, and image annotation snapshot routes. Workspace and project data are membership-scoped; only workspace owners/admins can create projects, datasets, and classes. New projects receive the three existing annotation labels as stable classes. Annotation writes are workspace scoped, use `expectedRevision`, compare `sourceSha256` against the image digest, and require the configured Origin plus `x-csrf-token`. The browser workspace is not yet connected to these routes.
 
-Project/dataset/class listing and creation are implemented, but project/dataset updates, memberships, image listing/upload/storage, review, and server export endpoints are not implemented. Since upload-time image hashing is not present, annotation persistence routes require pre-populated image records and should not yet be used as a complete production annotation workflow.
+Project/dataset/class listing and creation, private local-filesystem image upload/content, and server-computed SHA-256 are implemented. Uploads accept raw PNG/JPEG bytes up to 25 MiB, 50 million pixels, and 20,000 pixels per side. The browser UI is not yet connected to these routes. Project/dataset updates, memberships, durable object storage for multi-instance production, upload quotas/scanning, review, and server export are not implemented.
 
 ```sh
 npm --prefix server install
@@ -113,7 +114,7 @@ DATABASE_URL="postgresql://user:password@localhost/image_annotation" npm --prefi
 DATABASE_URL="postgresql://user:password@localhost/image_annotation" npm --prefix server start
 ```
 
-To use authenticated routes locally, create `server/.env` from `server/.env.example`; set the actual issuer/client values, secret, database, and a generated encryption key. Register `http://localhost:5173/api/v1/auth/callback` with the provider and keep `PUBLIC_ORIGIN=http://localhost:5173` so Vite's same-origin `/api` proxy works. The server scripts load `server/.env` when present. The issuer and production origin must use HTTPS; the callback must share the public origin. Use a unique 32-byte key from `openssl rand -hex 32` for `OIDC_STATE_ENCRYPTION_KEY`, and keep the client secret and database credentials private. `NODE_ENV=production` requires PostgreSQL and the complete OIDC configuration. `HOST` defaults to `127.0.0.1`, `PORT` to `4000`, and `DATABASE_POOL_MAX` to `10` (maximum `50`). Set `HOST=0.0.0.0` only when a container or deployment platform requires it, and apply appropriate network controls. The migration runner serializes concurrent runs and records migration checksums; changing an already-applied migration is rejected. The schema has been verified against PostgreSQL 17, but other server versions are not yet tested.
+To use authenticated routes locally, create `server/.env` from `server/.env.example`; set the actual issuer/client values, secret, database, and a generated encryption key. Register `http://localhost:5173/api/v1/auth/callback` with the provider and keep `PUBLIC_ORIGIN=http://localhost:5173` so Vite's same-origin `/api` proxy works. The server scripts load `server/.env` when present. The issuer and production origin must use HTTPS; the callback must share the public origin. Use a unique 32-byte key from `openssl rand -hex 32` for `OIDC_STATE_ENCRYPTION_KEY`, and keep the client secret and database credentials private. `NODE_ENV=production` requires PostgreSQL, the complete OIDC configuration, and an absolute `IMAGE_STORAGE_DIR` on durable private storage. `HOST` defaults to `127.0.0.1`, `PORT` to `4000`, and `DATABASE_POOL_MAX` to `10` (maximum `50`). Set `HOST=0.0.0.0` only when a container or deployment platform requires it, and apply appropriate network controls. The migration runner serializes concurrent runs and records migration checksums; changing an already-applied migration is rejected. The schema has been verified against PostgreSQL 17, but other server versions are not yet tested.
 
 ## Deployment
 
@@ -131,7 +132,7 @@ No production deployment URL is configured yet.
 
 ## Known limitations
 
-- The browser editor still uses one active image and a browser-local session; server-backed auth and initial workspace/project/dataset/class APIs are not yet connected to the annotation workflow. There is no upload or object-storage integration.
+- The browser editor still uses one active image and a browser-local session; server-backed auth and workspace/project/dataset/class/image APIs are not yet connected to the annotation workflow. The server upload adapter uses local filesystem storage; multi-instance object storage is not configured.
 - JSON import checks source dimensions but does not verify image content or identity. A different image with matching dimensions can accept the annotations.
 - Browser storage can be cleared by the browser or user. Sessions do not sync between browsers or devices.
 - Drawing and resizing boxes require pointer input. Keyboard controls support selection through the annotation list, deletion, history, panning, and moving a focused selection, but not keyboard-only drawing or resizing.
@@ -141,6 +142,6 @@ No production deployment URL is configured yet.
 ## Future improvements
 
 - Consider keyboard-first annotation creation and editing.
-- Connect the browser project and dataset surfaces to the authenticated resource APIs, then add secure upload/storage and multi-image annotation workflows.
+- Connect the browser project and dataset surfaces to the authenticated resource APIs, then connect raw image upload and annotation persistence, and finish multi-image annotation workflows. Production deployment must replace the local filesystem storage adapter with durable private storage.
 - Profile representative large images before selecting canvas optimizations.
 - Compare image identity during JSON import if exports gain a stable image fingerprint.

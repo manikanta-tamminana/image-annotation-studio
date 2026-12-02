@@ -38,6 +38,7 @@ describe('parseEnvironment', () => {
       OIDC_CLIENT_SECRET: 'secret-value',
       OIDC_REDIRECT_URI: 'http://localhost:4000/api/v1/auth/callback',
       OIDC_STATE_ENCRYPTION_KEY: 'a'.repeat(64),
+      IMAGE_STORAGE_DIR: '/private/tmp/image-annotation-private-storage',
     }
     expect(parseEnvironment(oidc)).toMatchObject(oidc)
     expect(() => parseEnvironment({ ...oidc, OIDC_REDIRECT_URI: 'http://attacker.example.test/callback' }))
@@ -60,6 +61,23 @@ describe('parseEnvironment', () => {
       OIDC_CLIENT_SECRET: 'secret-value',
       OIDC_REDIRECT_URI: 'http://localhost:4000/api/v1/auth/callback',
       OIDC_STATE_ENCRYPTION_KEY: 'a'.repeat(64),
+      IMAGE_STORAGE_DIR: '/private/tmp/image-annotation-private-storage',
     })).toThrow('PUBLIC_ORIGIN must use HTTPS in production')
+  })
+
+  it('requires an absolute private storage directory when authenticated image routes are enabled', () => {
+    const oidc = {
+      DATABASE_URL: 'postgresql://localhost/image_annotation',
+      PUBLIC_ORIGIN: 'http://localhost:5173',
+      OIDC_ISSUER_URL: 'https://issuer.example.test',
+      OIDC_CLIENT_ID: 'studio-client',
+      OIDC_CLIENT_SECRET: 'secret-value',
+      OIDC_REDIRECT_URI: 'http://localhost:5173/api/v1/auth/callback',
+      OIDC_STATE_ENCRYPTION_KEY: 'a'.repeat(64),
+    }
+    expect(() => parseEnvironment(oidc)).toThrow('IMAGE_STORAGE_DIR is required')
+    expect(() => parseEnvironment({ ...oidc, IMAGE_STORAGE_DIR: 'relative/images' })).toThrow('IMAGE_STORAGE_DIR must be an absolute private storage path')
+    expect(parseEnvironment({ ...oidc, IMAGE_STORAGE_DIR: '/private/tmp/studio-images' }).IMAGE_STORAGE_DIR)
+      .toBe('/private/tmp/studio-images')
   })
 })

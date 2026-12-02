@@ -6,6 +6,7 @@ import { createOpenIdProvider, type OidcProvider } from './auth/openIdProvider.j
 import { getImageAnnotations, replaceImageAnnotations } from './domain/annotationService.js'
 import { createPostgresSessionRoutes } from './routes/sessionRoutes.js'
 import { createPostgresResourceRoutes } from './routes/resourceRoutes.js'
+import { createPostgresImageRoutes } from './routes/imageRoutes.js'
 
 const environment = parseEnvironment(process.env)
 const pool = environment.DATABASE_URL ? createPostgresPool(environment) : null
@@ -58,6 +59,7 @@ if (
     },
     sessionRoutes: createPostgresSessionRoutes(pool, cookieAdapter, secureCookies),
     resourceRoutes: createPostgresResourceRoutes(pool, cookieAdapter),
+    imageRoutes: createPostgresImageRoutes(pool, cookieAdapter, environment.IMAGE_STORAGE_DIR as string),
     annotationRoutes: {
       ...cookieAdapter,
       service: {
