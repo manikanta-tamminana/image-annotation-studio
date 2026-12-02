@@ -12,6 +12,7 @@ export type ServerAnnotation = { id: string; classId: string; x: number; y: numb
 export type AnnotationSnapshot = { imageId: string; revision: number; annotations: ServerAnnotation[] }
 
 export type CollectionResponse<T> = { data: T[]; nextCursor?: string | null }
+export const MAX_IMAGE_UPLOAD_BYTES = 25 * 1024 * 1024
 
 export class ResourceApiError extends Error {
   readonly status: number
@@ -77,6 +78,7 @@ export const createClass = (projectId: string, input: { name: string; color: str
 export const updateClass = (classId: string, input: { name?: string; color?: string }) => patchEntity(`/api/v1/classes/${encodeURIComponent(classId)}`, input, isClass)
 export const listDatasetImages = (datasetId: string, cursor?: string | null) => collection(`/api/v1/datasets/${encodeURIComponent(datasetId)}/images`, isImage, cursor)
 export const uploadDatasetImage = async (datasetId: string, file: File): Promise<ImageSummary> => {
+  if (file.size > MAX_IMAGE_UPLOAD_BYTES) throw new ResourceApiError('Image must be no larger than 25 MiB.', 413, 'IMAGE_TOO_LARGE')
   const token = readCsrfToken()
   if (!token) throw new ResourceApiError('Your session protection token is missing. Reload the page and try again.', 403, 'CSRF_MISSING')
   const mediaType = file.type === 'image/png' || file.type === 'image/jpeg'

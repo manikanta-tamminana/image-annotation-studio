@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AnnotationConflictError, createClass, createProject, listWorkspaces, listAllClasses, ResourceApiError, uploadDatasetImage, listDatasetImages, getAnnotationSnapshot, replaceAnnotationSnapshot, updateWorkspace, updateProject, updateDataset, updateClass, listWorkspaceMembers, addWorkspaceMember, updateWorkspaceMemberRole, removeWorkspaceMember } from './resourceClient'
+import { AnnotationConflictError, createClass, createProject, listWorkspaces, listAllClasses, ResourceApiError, uploadDatasetImage, listDatasetImages, getAnnotationSnapshot, replaceAnnotationSnapshot, updateWorkspace, updateProject, updateDataset, updateClass, listWorkspaceMembers, addWorkspaceMember, updateWorkspaceMemberRole, removeWorkspaceMember, MAX_IMAGE_UPLOAD_BYTES } from './resourceClient'
 
 describe('resource API client', () => {
   afterEach(() => {
@@ -129,6 +129,14 @@ describe('resource API client', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     await expect(uploadDatasetImage('dataset-1', new File(['not an image'], 'notes.txt', { type: 'text/plain' }))).rejects.toMatchObject({ status: 415 })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects images over the server byte limit before transmitting them', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const file = { name: 'oversized.png', type: 'image/png', size: MAX_IMAGE_UPLOAD_BYTES + 1 } as File
+    await expect(uploadDatasetImage('dataset-1', file)).rejects.toMatchObject({ status: 413, code: 'IMAGE_TOO_LARGE' })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
