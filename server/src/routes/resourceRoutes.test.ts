@@ -14,13 +14,13 @@ function createRoutes(overrides: Partial<ResourceRouteDependencies> = {}) {
     authenticate: vi.fn(async () => actor),
     verifyMutation: vi.fn(async () => true),
     service: {
-      listWorkspaces: vi.fn(async () => [created]),
+      listWorkspaces: vi.fn(async () => ({ data: [created], page: { nextCursor: null } })),
       createWorkspace: vi.fn(async () => created),
-      listProjects: vi.fn(async () => []),
+      listProjects: vi.fn(async () => ({ data: [], page: { nextCursor: null } })),
       createProject: vi.fn(async () => ({ id: projectId, workspaceId, name: 'Dataset study', description: '' })),
-      listDatasets: vi.fn(async () => []),
+      listDatasets: vi.fn(async () => ({ data: [], page: { nextCursor: null } })),
       createDataset: vi.fn(async () => ({ id: projectId, projectId, name: 'Batch 1' })),
-      listClasses: vi.fn(async () => []),
+      listClasses: vi.fn(async () => ({ data: [], page: { nextCursor: null } })),
       createClass: vi.fn(async () => ({ id: projectId, projectId, name: 'Defect', color: '#277ca8' })),
     },
     ...overrides,
@@ -44,8 +44,8 @@ describe('resource routes', () => {
     const { app, dependencies } = createRoutes()
     const response = await app.inject({ method: 'GET', url: '/api/v1/workspaces' })
     expect(response.statusCode).toBe(200)
-    expect(response.json()).toEqual({ data: [created] })
-    expect(dependencies.service.listWorkspaces).toHaveBeenCalledWith(actor)
+    expect(response.json()).toEqual({ data: [created], page: { nextCursor: null } })
+    expect(dependencies.service.listWorkspaces).toHaveBeenCalledWith(actor, { limit: 50, cursor: null })
     await app.close()
   })
 
@@ -92,6 +92,16 @@ describe('resource routes', () => {
     const response = await app.inject({ method: 'GET', url: `/api/v1/workspaces/${workspaceId}/projects` })
     expect(response.statusCode).toBe(404)
     expect(response.json()).toMatchObject({ code: 'NOT_FOUND', status: 404 })
+    await app.close()
+  })
+
+  it('applies bounded keyset-list options and rejects excessive page sizes', async () => {
+    const { app, dependencies } = createRoutes()
+    const response = await app.inject({ method: 'GET', url: '/api/v1/workspaces?limit=20' })
+    expect(response.statusCode).toBe(200)
+    expect(dependencies.service.listWorkspaces).toHaveBeenCalledWith(actor, { limit: 20, cursor: null })
+    const invalid = await app.inject({ method: 'GET', url: '/api/v1/workspaces?limit=101' })
+    expect(invalid.statusCode).toBe(422)
     await app.close()
   })
 

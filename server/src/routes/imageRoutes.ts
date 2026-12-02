@@ -12,11 +12,12 @@ import {
   type StoredImageRecord,
 } from '../domain/imageService.js'
 import { PrivateImageStorage } from '../domain/imageStorage.js'
+import { parseListOptions, type ListOptions, type ListPage } from '../domain/pagination.js'
 
 export type ImageRouteDependencies = Pick<CookieSessionAdapter, 'authenticate' | 'verifyMutation'> & {
   storage: PrivateImageStorage
   service: {
-    list: (actor: AuthenticatedActor, datasetId: string) => Promise<StoredImageRecord[]>
+    list: (actor: AuthenticatedActor, datasetId: string, options: ListOptions) => Promise<ListPage<StoredImageRecord>>
     upload: (actor: AuthenticatedActor, datasetId: string, filename: string, contentType: string, bytes: unknown) => Promise<StoredImageRecord>
     getContent: (actor: AuthenticatedActor, imageId: string) => Promise<{ image: StoredImageRecord; bytes: Buffer }>
   }
@@ -28,7 +29,7 @@ export function createPostgresImageRoutes(pool: Pool, adapter: CookieSessionAdap
     ...adapter,
     storage,
     service: {
-      list: (actor, datasetId) => listDatasetImages(pool, actor, datasetId),
+      list: (actor, datasetId, options) => listDatasetImages(pool, actor, datasetId, options),
       upload: (actor, datasetId, filename, contentType, bytes) => uploadDatasetImage(
         pool, storage, actor, datasetId, filename, contentType, bytes,
       ),
@@ -49,7 +50,7 @@ export function registerImageRoutes(app: FastifyInstance, dependencies: ImageRou
       return sendProblem(reply, request.id, 422, 'VALIDATION_ERROR', 'Dataset ID is invalid.', [{ path: 'datasetId', message: 'Dataset ID must be a UUID.' }])
     }
     try {
-      return { data: await dependencies.service.list(actor, request.params.datasetId) }
+      return await dependencies.service.list(actor, request.params.datasetId, parseListOptions(request.query))
     } catch (error) {
       return handleImageError(error, reply, request.id)
     }

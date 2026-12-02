@@ -108,7 +108,7 @@
       }
     },
     "/workspaces": {
-      "get": {
+            "get": {
         "operationId": "listWorkspaces",
         "summary": "List the authenticated user's workspaces",
         "security": [
@@ -130,7 +130,29 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          }
+        ]
       },
       "post": {
         "operationId": "createWorkspace",
@@ -203,7 +225,7 @@
           }
         }
       ],
-      "get": {
+            "get": {
         "operationId": "listWorkspaceProjects",
         "summary": "List projects in a workspace membership scope",
         "security": [
@@ -228,7 +250,29 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          }
+        ]
       },
       "post": {
         "operationId": "createProject",
@@ -301,7 +345,7 @@
           }
         }
       ],
-      "get": {
+            "get": {
         "operationId": "listProjectDatasets",
         "summary": "List datasets in a project membership scope",
         "security": [
@@ -326,7 +370,29 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          }
+        ]
       },
       "post": {
         "operationId": "createDataset",
@@ -399,7 +465,7 @@
           }
         }
       ],
-      "get": {
+            "get": {
         "operationId": "listProjectClasses",
         "summary": "List active annotation classes in a project membership scope",
         "security": [
@@ -424,7 +490,29 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          }
+        ]
       },
       "post": {
         "operationId": "createAnnotationClass",
@@ -497,7 +585,7 @@
           }
         }
       ],
-      "get": {
+            "get": {
         "operationId": "listDatasetImages",
         "summary": "List image metadata in a membership-scoped dataset",
         "security": [
@@ -507,7 +595,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Dataset images, newest first, capped at 100",
+            "description": "Dataset images newest first, paginated with opaque keyset cursors (max 100 per page)",
             "content": {
               "application/json": {
                 "schema": {
@@ -522,7 +610,29 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          }
+        ]
       },
       "post": {
         "operationId": "uploadDatasetImage",
@@ -953,10 +1063,27 @@
           }
         }
       },
+      "PageInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nextCursor"
+        ],
+        "properties": {
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Opaque cursor for the next page; null when this is the last page."
+          }
+        }
+      },
       "WorkspaceList": {
         "type": "object",
         "required": [
-          "data"
+          "data",
+          "page"
         ],
         "properties": {
           "data": {
@@ -964,13 +1091,17 @@
             "items": {
               "$ref": "#/components/schemas/Workspace"
             }
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
           }
         }
       },
       "ProjectList": {
         "type": "object",
         "required": [
-          "data"
+          "data",
+          "page"
         ],
         "properties": {
           "data": {
@@ -978,13 +1109,17 @@
             "items": {
               "$ref": "#/components/schemas/Project"
             }
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
           }
         }
       },
       "DatasetList": {
         "type": "object",
         "required": [
-          "data"
+          "data",
+          "page"
         ],
         "properties": {
           "data": {
@@ -992,13 +1127,17 @@
             "items": {
               "$ref": "#/components/schemas/Dataset"
             }
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
           }
         }
       },
       "AnnotationClassList": {
         "type": "object",
         "required": [
-          "data"
+          "data",
+          "page"
         ],
         "properties": {
           "data": {
@@ -1006,6 +1145,9 @@
             "items": {
               "$ref": "#/components/schemas/AnnotationClass"
             }
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
           }
         }
       },
@@ -1071,7 +1213,8 @@
       "ImageList": {
         "type": "object",
         "required": [
-          "data"
+          "data",
+          "page"
         ],
         "properties": {
           "data": {
@@ -1079,6 +1222,9 @@
             "items": {
               "$ref": "#/components/schemas/ImageMetadata"
             }
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo"
           }
         }
       },
