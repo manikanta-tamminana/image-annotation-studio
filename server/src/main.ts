@@ -5,6 +5,7 @@ import { createCookieSessionAdapter } from './auth/cookieSessionAdapter.js'
 import { createOpenIdProvider, type OidcProvider } from './auth/openIdProvider.js'
 import { getImageAnnotations, replaceImageAnnotations } from './domain/annotationService.js'
 import { createPostgresSessionRoutes } from './routes/sessionRoutes.js'
+import { createPostgresResourceRoutes } from './routes/resourceRoutes.js'
 
 const environment = parseEnvironment(process.env)
 const pool = environment.DATABASE_URL ? createPostgresPool(environment) : null
@@ -56,6 +57,7 @@ if (
       secureCookies,
     },
     sessionRoutes: createPostgresSessionRoutes(pool, cookieAdapter, secureCookies),
+    resourceRoutes: createPostgresResourceRoutes(pool, cookieAdapter),
     annotationRoutes: {
       ...cookieAdapter,
       service: {

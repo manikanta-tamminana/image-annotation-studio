@@ -94,9 +94,9 @@ A separate TypeScript API package lives in `server/`. Health routes are always a
 - `GET /api/v1/health/live` — process liveness.
 - `GET /api/v1/health/ready` — PostgreSQL and the user-session schema readiness.
 
-When PostgreSQL migrations and the complete OIDC configuration are present, the API also mounts OIDC login/callback, session/logout, and authenticated image annotation snapshot routes. Annotation writes are workspace scoped, use `expectedRevision`, compare `sourceSha256` against the image digest, and require the configured Origin plus `x-csrf-token`. The browser workspace is not yet connected to these routes.
+When PostgreSQL migrations and the complete OIDC configuration are present, the API also mounts OIDC login/callback, session/logout, authenticated workspace/project/dataset/class list/create routes, and image annotation snapshot routes. Workspace and project data are membership-scoped; only workspace owners/admins can create projects, datasets, and classes. New projects receive the three existing annotation labels as stable classes. Annotation writes are workspace scoped, use `expectedRevision`, compare `sourceSha256` against the image digest, and require the configured Origin plus `x-csrf-token`. The browser workspace is not yet connected to these routes.
 
-Project, dataset, image upload/storage, class management, review, and server export endpoints are not implemented. Since upload-time image hashing is not present, annotation persistence routes require pre-populated image records and should not yet be used as a complete production annotation workflow.
+Project/dataset/class listing and creation are implemented, but project/dataset updates, memberships, image listing/upload/storage, review, and server export endpoints are not implemented. Since upload-time image hashing is not present, annotation persistence routes require pre-populated image records and should not yet be used as a complete production annotation workflow.
 
 ```sh
 npm --prefix server install
@@ -131,7 +131,7 @@ No production deployment URL is configured yet.
 
 ## Known limitations
 
-- Only one active image and one browser-local session are supported; there are no accounts, server backups, projects, or multi-image datasets.
+- The browser editor still uses one active image and a browser-local session; server-backed auth and initial workspace/project/dataset/class APIs are not yet connected to the annotation workflow. There is no upload or object-storage integration.
 - JSON import checks source dimensions but does not verify image content or identity. A different image with matching dimensions can accept the annotations.
 - Browser storage can be cleared by the browser or user. Sessions do not sync between browsers or devices.
 - Drawing and resizing boxes require pointer input. Keyboard controls support selection through the annotation list, deletion, history, panning, and moving a focused selection, but not keyboard-only drawing or resizing.
@@ -141,6 +141,6 @@ No production deployment URL is configured yet.
 ## Future improvements
 
 - Consider keyboard-first annotation creation and editing.
-- Add project and multi-image dataset workflows if the app's scope expands beyond one active image.
+- Connect the browser project and dataset surfaces to the authenticated resource APIs, then add secure upload/storage and multi-image annotation workflows.
 - Profile representative large images before selecting canvas optimizations.
 - Compare image identity during JSON import if exports gain a stable image fingerprint.
