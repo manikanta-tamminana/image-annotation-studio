@@ -6,11 +6,13 @@ import {
 } from '../domain/annotationService.js'
 import { AnnotationValidationError } from '../domain/annotationValidation.js'
 
-export type AuthenticatedActor = { userId: string }
+export type AuthenticatedActor = { userId: string; sessionId?: string; expiresAt?: string }
 
 export type AnnotationRouteDependencies = {
   /** Must resolve identity from a trusted session/token and enforce cookie CSRF policy. */
   authenticate: (request: FastifyRequest) => Promise<AuthenticatedActor | null>
+  /** Must verify same-origin policy and a session-bound CSRF token for every mutation. */
+  verifyMutation: (request: FastifyRequest, actor: AuthenticatedActor) => Promise<boolean>
   service: {
     get: (actor: AuthenticatedActor, imageId: string) => Promise<AnnotationSnapshot>
     replace: (input: ReplaceAnnotationsInput) => Promise<AnnotationSnapshot>
@@ -40,6 +42,9 @@ export function registerAnnotationRoutes(
     async (request, reply) => {
       const actor = await dependencies.authenticate(request)
       if (!actor) return problem(reply, request.id, 401, 'UNAUTHENTICATED', 'Authentication required.')
+      if (!await dependencies.verifyMutation(request, actor)) {
+        return problem(reply, request.id, 403, 'CSRF_INVALID', 'The request origin or CSRF token is invalid.')
+      }
 
       const body = request.body
       if (!isRecord(body)) {
@@ -100,13 +105,13 @@ function validationProblem(
 function problem(
   reply: FastifyReply,
   requestId: string,
-  status: 401,
-  code: 'UNAUTHENTICATED',
+  status: 401 | 403,
+  code: 'UNAUTHENTICATED' | 'CSRF_INVALID',
   detail: string,
 ) {
   return reply.code(status).type('application/problem+json').send({
     type: 'about:blank',
-    title: 'Authentication required',
+    title: code === 'UNAUTHENTICATED' ? 'Authentication required' : 'Forbidden',
     status,
     code,
     detail,

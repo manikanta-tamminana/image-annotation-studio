@@ -4,6 +4,7 @@ import type { DatabaseHealth } from './database/connection.js'
 import { AnnotationServiceError } from './domain/annotationService.js'
 import { AnnotationValidationError } from './domain/annotationValidation.js'
 import type { AnnotationRouteDependencies } from './routes/annotationRoutes.js'
+import type { SessionRouteDependencies } from './routes/sessionRoutes.js'
 
 describe('health API', () => {
   let closeApp: (() => Promise<void>) | undefined
@@ -138,6 +139,23 @@ describe('annotation routes with an injected trusted auth adapter', () => {
     })
   })
 
+  it('rejects mutations when the injected origin/CSRF verifier fails', async () => {
+    const dependencies = annotationDependencies()
+    dependencies.verifyMutation = vi.fn(async () => false)
+    const app = buildApp({ database: null, annotationRoutes: dependencies, logger: false })
+    closeApp = () => app.close()
+
+    const response = await app.inject({
+      method: 'PUT',
+      url: '/api/v1/images/20000000-0000-4000-8000-000000000002/annotations',
+      payload: { expectedRevision: 2, sourceSha256: 'a'.repeat(64), annotations: [] },
+    })
+
+    expect(response.statusCode).toBe(403)
+    expect(response.json()).toMatchObject({ code: 'CSRF_INVALID' })
+    expect(dependencies.service.replace).not.toHaveBeenCalled()
+  })
+
   it('maps concurrency conflicts to a structured 409 response with the current revision', async () => {
     const dependencies = annotationDependencies()
     dependencies.service.replace = vi.fn(async () => {
@@ -188,9 +206,86 @@ function annotationDependencies(): AnnotationRouteDependencies {
   }
   return {
     authenticate: vi.fn(async () => actor),
+    verifyMutation: vi.fn(async () => true),
     service: {
       get: vi.fn(async () => snapshot),
       replace: vi.fn(async () => snapshot),
+    },
+  }
+}
+
+describe('optional session routes', () => {
+  let closeApp: (() => Promise<void>) | undefined
+
+  afterEach(async () => {
+    await closeApp?.()
+    closeApp = undefined
+  })
+
+  it('returns the current user profile and workspace memberships', async () => {
+    const dependencies = sessionDependencies()
+    const app = buildApp({ database: null, sessionRoutes: dependencies, logger: false })
+    closeApp = () => app.close()
+
+    const response = await app.inject('/api/v1/session')
+
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toMatchObject({
+      userId: '10000000-0000-4000-8000-000000000001',
+      displayName: 'Studio User',
+      memberships: [{ workspaceId: '50000000-0000-4000-8000-000000000005', role: 'annotator' }],
+      expiresAt: '2026-12-02T01:00:00.000Z',
+    })
+  })
+
+  it('revokes an authenticated session and clears its cookie after CSRF verification', async () => {
+    const dependencies = sessionDependencies()
+    const app = buildApp({ database: null, sessionRoutes: dependencies, logger: false })
+    closeApp = () => app.close()
+
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/v1/session/logout',
+      headers: { origin: 'https://studio.example.test', 'x-csrf-token': 'c'.repeat(43) },
+    })
+
+    expect(response.statusCode).toBe(204)
+    expect(response.headers['set-cookie']).toContain('__Host-ias_session=')
+    expect(response.headers['set-cookie']).toContain('Max-Age=0')
+    expect(dependencies.service.revoke).toHaveBeenCalledOnce()
+  })
+
+  it('does not revoke when mutation verification fails', async () => {
+    const dependencies = sessionDependencies()
+    dependencies.verifyMutation = vi.fn(async () => false)
+    const app = buildApp({ database: null, sessionRoutes: dependencies, logger: false })
+    closeApp = () => app.close()
+
+    const response = await app.inject({ method: 'POST', url: '/api/v1/session/logout' })
+
+    expect(response.statusCode).toBe(403)
+    expect(response.json()).toMatchObject({ code: 'CSRF_INVALID' })
+    expect(dependencies.service.revoke).not.toHaveBeenCalled()
+  })
+})
+
+function sessionDependencies(): SessionRouteDependencies {
+  const actor = {
+    userId: '10000000-0000-4000-8000-000000000001',
+    sessionId: '20000000-0000-4000-8000-000000000002',
+    expiresAt: '2026-12-02T01:00:00.000Z',
+  }
+  return {
+    authenticate: vi.fn(async () => actor),
+    verifyMutation: vi.fn(async () => true),
+    secureCookie: true,
+    service: {
+      getProfile: vi.fn(async () => ({
+        userId: actor.userId,
+        displayName: 'Studio User',
+        memberships: [{ workspaceId: '50000000-0000-4000-8000-000000000005', workspaceName: 'Workspace', role: 'annotator' }],
+      })),
+      revoke: vi.fn(async () => undefined),
     },
   }
 }

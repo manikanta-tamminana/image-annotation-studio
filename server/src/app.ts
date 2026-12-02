@@ -1,11 +1,14 @@
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify'
 import type { DatabaseHealth } from './database/connection.js'
 import { registerAnnotationRoutes, type AnnotationRouteDependencies } from './routes/annotationRoutes.js'
+import { registerSessionRoutes, type SessionRouteDependencies } from './routes/sessionRoutes.js'
 
 type AppOptions = {
   database: DatabaseHealth | null
   /** Business routes are mounted only when a trusted authentication adapter is supplied. */
   annotationRoutes?: AnnotationRouteDependencies
+  /** Session routes are mounted only when a trusted cookie/session adapter is supplied. */
+  sessionRoutes?: SessionRouteDependencies
   logger?: boolean
 }
 
@@ -80,6 +83,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   }
 
   if (options.annotationRoutes) registerAnnotationRoutes(app, options.annotationRoutes)
+  if (options.sessionRoutes) registerSessionRoutes(app, options.sessionRoutes)
 
   return app
 }
