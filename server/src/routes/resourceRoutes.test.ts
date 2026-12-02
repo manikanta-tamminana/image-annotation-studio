@@ -16,12 +16,16 @@ function createRoutes(overrides: Partial<ResourceRouteDependencies> = {}) {
     service: {
       listWorkspaces: vi.fn(async () => ({ data: [created], page: { nextCursor: null } })),
       createWorkspace: vi.fn(async () => created),
+      updateWorkspace: vi.fn(async () => ({ ...created, name: 'Updated workspace' })),
       listProjects: vi.fn(async () => ({ data: [], page: { nextCursor: null } })),
       createProject: vi.fn(async () => ({ id: projectId, workspaceId, name: 'Dataset study', description: '' })),
       listDatasets: vi.fn(async () => ({ data: [], page: { nextCursor: null } })),
       createDataset: vi.fn(async () => ({ id: projectId, projectId, name: 'Batch 1' })),
       listClasses: vi.fn(async () => ({ data: [], page: { nextCursor: null } })),
       createClass: vi.fn(async () => ({ id: projectId, projectId, name: 'Defect', color: '#277ca8' })),
+      updateProject: vi.fn(async () => ({ id: projectId, workspaceId, name: 'Updated', description: '' })),
+      updateDataset: vi.fn(async () => ({ id: projectId, projectId, name: 'Updated batch' })),
+      updateClass: vi.fn(async () => ({ id: projectId, projectId, name: 'Updated defect', color: '#277ca8' })),
     },
     ...overrides,
   }
@@ -111,6 +115,41 @@ describe('resource routes', () => {
     const response = await app.inject({ method: 'POST', url: '/api/v1/workspaces', payload: { name: 'Research' } })
     expect(response.statusCode).toBe(409)
     expect(response.json()).toMatchObject({ code: 'DUPLICATE_NAME', status: 409 })
+    await app.close()
+  })
+
+  it('requires mutation protection for resource updates and validates target IDs', async () => {
+    const { app, dependencies } = createRoutes({ verifyMutation: vi.fn(async () => false) })
+    const denied = await app.inject({ method: 'PATCH', url: `/api/v1/projects/${projectId}`, payload: { name: 'Updated' } })
+    expect(denied.statusCode).toBe(403)
+    expect(dependencies.service.updateProject).not.toHaveBeenCalled()
+    await app.close()
+
+    const app2 = createRoutes().app
+    const invalid = await app2.inject({ method: 'PATCH', url: '/api/v1/datasets/invalid', payload: { name: 'Updated' } })
+    expect(invalid.statusCode).toBe(422)
+    await app2.close()
+  })
+
+  it('routes project, dataset, and class updates to scoped services', async () => {
+    const { app, dependencies } = createRoutes()
+    const project = await app.inject({ method: 'PATCH', url: `/api/v1/projects/${projectId}`, payload: { name: 'Updated' } })
+    const dataset = await app.inject({ method: 'PATCH', url: `/api/v1/datasets/${projectId}`, payload: { name: 'Updated batch' } })
+    const annotationClass = await app.inject({ method: 'PATCH', url: `/api/v1/classes/${projectId}`, payload: { color: '#123456' } })
+    expect(project.statusCode).toBe(200)
+    expect(dataset.statusCode).toBe(200)
+    expect(annotationClass.statusCode).toBe(200)
+    expect(dependencies.service.updateProject).toHaveBeenCalledWith(actor, projectId, { name: 'Updated' })
+    expect(dependencies.service.updateDataset).toHaveBeenCalledWith(actor, projectId, { name: 'Updated batch' })
+    expect(dependencies.service.updateClass).toHaveBeenCalledWith(actor, projectId, { color: '#123456' })
+    await app.close()
+  })
+
+  it('routes workspace rename through the protected workspace endpoint', async () => {
+    const { app, dependencies } = createRoutes()
+    const response = await app.inject({ method: 'PATCH', url: `/api/v1/workspaces/${workspaceId}`, payload: { name: 'Updated workspace' } })
+    expect(response.statusCode).toBe(200)
+    expect(dependencies.service.updateWorkspace).toHaveBeenCalledWith(actor, workspaceId, { name: 'Updated workspace' })
     await app.close()
   })
 })

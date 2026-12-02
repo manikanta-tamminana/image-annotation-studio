@@ -54,6 +54,19 @@ export async function createWorkspace(pool: Pool, actor: ResourceActor, name: un
   }
 }
 
+export async function updateWorkspace(pool: Pool, actor: ResourceActor, workspaceId: string, nameInput: unknown): Promise<WorkspaceSummary> {
+  const name = validateName(nameInput, 'name', 120)
+  const result = await pool.query<WorkspaceSummary>(`
+    UPDATE workspaces w SET name = $3
+    FROM workspace_members m
+    WHERE w.id = $1 AND m.workspace_id = w.id AND m.user_id = $2 AND m.role IN ('owner', 'admin')
+    RETURNING w.id, w.name, m.role
+  `, [workspaceId, actor.userId, name])
+  const workspace = result.rows[0]
+  if (!workspace) throw await workspaceAccessError(pool, workspaceId, actor.userId)
+  return workspace
+}
+
 export async function listProjects(pool: Pool, actor: ResourceActor, workspaceId: string, options: ListOptions = { limit: 50, cursor: null }): Promise<ListPage<ProjectSummary>> {
   const cursor = decodeTimeCursor(options.cursor)
   const result = await pool.query<ProjectSummary & { _cursorCreatedAt: string }>(`
@@ -170,6 +183,75 @@ export async function createClass(pool: Pool, actor: ResourceActor, projectId: s
   `, [projectId, actor.userId, name, input.color])
   const annotationClass = result.rows[0]
   if (!annotationClass) throw await projectAccessError(pool, projectId, actor.userId)
+  return annotationClass
+}
+
+export async function updateProject(
+  pool: Pool, actor: ResourceActor, projectId: string, input: { name?: unknown; description?: unknown },
+): Promise<ProjectSummary> {
+  const name = input.name === undefined ? null : validateName(input.name, 'name', 160)
+  const description = input.description === undefined ? null : validateDescription(input.description)
+  if (name === null && description === null) throw new AnnotationValidationError('Provide name or description to update.', 'body')
+  const result = await pool.query<ProjectSummary>(`
+    UPDATE projects p SET name = COALESCE($3, p.name), description = COALESCE($4, p.description), updated_at = now()
+    FROM workspace_members m
+    WHERE p.id = $1 AND m.workspace_id = p.workspace_id AND m.user_id = $2 AND m.role IN ('owner', 'admin')
+    RETURNING p.id, p.workspace_id AS "workspaceId", p.name, p.description
+  `, [projectId, actor.userId, name, description])
+  const project = result.rows[0]
+  if (!project) throw await projectAccessError(pool, projectId, actor.userId)
+  return project
+}
+
+export async function updateDataset(
+  pool: Pool, actor: ResourceActor, datasetId: string, nameInput: unknown,
+): Promise<DatasetSummary> {
+  const name = validateName(nameInput, 'name', 160)
+  const result = await pool.query<DatasetSummary>(`
+    UPDATE datasets d SET name = $3, updated_at = now()
+    FROM projects p JOIN workspace_members m ON m.workspace_id = p.workspace_id
+    WHERE d.id = $1 AND p.id = d.project_id AND m.user_id = $2 AND m.role IN ('owner', 'admin')
+    RETURNING d.id, d.project_id AS "projectId", d.name
+  `, [datasetId, actor.userId, name])
+  const dataset = result.rows[0]
+  if (!dataset) {
+    const access = await pool.query<{ role: string }>(`
+      SELECT m.role FROM datasets d JOIN projects p ON p.id = d.project_id
+      JOIN workspace_members m ON m.workspace_id = p.workspace_id
+      WHERE d.id = $1 AND m.user_id = $2
+    `, [datasetId, actor.userId])
+    if (access.rows[0]) throw new ResourceServiceError(403, 'FORBIDDEN', 'Project administrator access is required.')
+    throw new ResourceServiceError(404, 'NOT_FOUND', 'Dataset not found.')
+  }
+  return dataset
+}
+
+export async function updateClass(
+  pool: Pool, actor: ResourceActor, classId: string, input: { name?: unknown; color?: unknown },
+): Promise<ClassSummary> {
+  const name = input.name === undefined ? null : validateName(input.name, 'name', 80)
+  const color = input.color === undefined ? null : input.color
+  if (name === null && color === null) throw new AnnotationValidationError('Provide name or color to update.', 'body')
+  if (color !== null && (typeof color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(color))) {
+    throw new AnnotationValidationError('Color must be a six-digit hexadecimal value.', 'color')
+  }
+  const result = await pool.query<ClassSummary>(`
+    UPDATE annotation_classes c SET name = COALESCE($3, c.name), color = COALESCE($4, c.color)
+    FROM projects p JOIN workspace_members m ON m.workspace_id = p.workspace_id
+    WHERE c.id = $1 AND p.id = c.project_id AND m.user_id = $2 AND m.role IN ('owner', 'admin')
+      AND c.archived_at IS NULL
+    RETURNING c.id, c.project_id AS "projectId", c.name, c.color
+  `, [classId, actor.userId, name, color])
+  const annotationClass = result.rows[0]
+  if (!annotationClass) {
+    const access = await pool.query<{ role: string }>(`
+      SELECT m.role FROM annotation_classes c JOIN projects p ON p.id = c.project_id
+      JOIN workspace_members m ON m.workspace_id = p.workspace_id
+      WHERE c.id = $1 AND c.archived_at IS NULL AND m.user_id = $2
+    `, [classId, actor.userId])
+    if (access.rows[0]) throw new ResourceServiceError(403, 'FORBIDDEN', 'Project administrator access is required.')
+    throw new ResourceServiceError(404, 'NOT_FOUND', 'Annotation class not found.')
+  }
   return annotationClass
 }
 

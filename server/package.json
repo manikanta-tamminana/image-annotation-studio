@@ -10,6 +10,7 @@
     "migrate": "node --env-file-if-exists=.env dist/database/migrate.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1183.0",
     "fastify": "^5.12.8",
     "openid-client": "^6.9.1",
     "pg": "^8.23.1",

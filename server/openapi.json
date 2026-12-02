@@ -213,6 +213,17 @@
         }
       }
     },
+    "/workspaces/{workspaceId}": {
+      "parameters": [{ "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "patch": {
+        "operationId": "updateWorkspace",
+        "summary": "Rename a workspace (workspace owner/admin)",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [{ "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkspaceCreate" } } } },
+        "responses": { "200": { "description": "Updated workspace", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Workspace" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "422": { "$ref": "#/components/responses/UnprocessableEntity" } }
+      }
+    },
     "/workspaces/{workspaceId}/projects": {
       "parameters": [
         {
@@ -571,6 +582,39 @@
             "$ref": "#/components/responses/UnprocessableEntity"
           }
         }
+      }
+    },
+    "/projects/{projectId}": {
+      "parameters": [{ "name": "projectId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "patch": {
+        "operationId": "updateProject",
+        "summary": "Update a project (workspace owner/admin)",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [{ "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "minProperties": 1, "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 160 }, "description": { "type": "string", "maxLength": 2000 } } } } } },
+        "responses": { "200": { "description": "Updated project", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "422": { "$ref": "#/components/responses/UnprocessableEntity" } }
+      }
+    },
+    "/datasets/{datasetId}": {
+      "parameters": [{ "name": "datasetId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "patch": {
+        "operationId": "updateDataset",
+        "summary": "Rename a dataset (workspace owner/admin)",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [{ "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DatasetCreate" } } } },
+        "responses": { "200": { "description": "Updated dataset", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Dataset" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "422": { "$ref": "#/components/responses/UnprocessableEntity" } }
+      }
+    },
+    "/classes/{classId}": {
+      "parameters": [{ "name": "classId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "patch": {
+        "operationId": "updateAnnotationClass",
+        "summary": "Update an active annotation class (workspace owner/admin)",
+        "security": [{ "sessionCookie": [], "csrfHeader": [] }],
+        "parameters": [{ "name": "Origin", "in": "header", "required": true, "schema": { "type": "string", "format": "uri" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AnnotationClassUpdate" } } } },
+        "responses": { "200": { "description": "Updated annotation class", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AnnotationClass" } } } }, "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/Forbidden" }, "404": { "$ref": "#/components/responses/NotFound" }, "409": { "$ref": "#/components/responses/Conflict" }, "422": { "$ref": "#/components/responses/UnprocessableEntity" } }
       }
     },
     "/datasets/{datasetId}/images": {
@@ -1061,6 +1105,15 @@
             "type": "string",
             "pattern": "^#[0-9A-Fa-f]{6}$"
           }
+        }
+      },
+      "AnnotationClassUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+          "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
         }
       },
       "PageInfo": {

@@ -11,11 +11,12 @@ import {
   uploadDatasetImage,
   type StoredImageRecord,
 } from '../domain/imageService.js'
-import { PrivateImageStorage } from '../domain/imageStorage.js'
+import { PrivateImageStorage, type ImageStorage } from '../domain/imageStorage.js'
+import { createS3ImageStorage } from '../domain/s3ImageStorage.js'
 import { parseListOptions, type ListOptions, type ListPage } from '../domain/pagination.js'
 
 export type ImageRouteDependencies = Pick<CookieSessionAdapter, 'authenticate' | 'verifyMutation'> & {
-  storage: PrivateImageStorage
+  storage: ImageStorage
   service: {
     list: (actor: AuthenticatedActor, datasetId: string, options: ListOptions) => Promise<ListPage<StoredImageRecord>>
     upload: (actor: AuthenticatedActor, datasetId: string, filename: string, contentType: string, bytes: unknown) => Promise<StoredImageRecord>
@@ -23,8 +24,17 @@ export type ImageRouteDependencies = Pick<CookieSessionAdapter, 'authenticate' |
   }
 }
 
-export function createPostgresImageRoutes(pool: Pool, adapter: CookieSessionAdapter, storageDirectory: string): ImageRouteDependencies {
-  const storage = new PrivateImageStorage(storageDirectory)
+export type ImageStorageOptions = { directory: string } | {
+  bucket: string
+  region: string
+  endpoint?: string
+  forcePathStyle?: boolean
+}
+
+export function createPostgresImageRoutes(pool: Pool, adapter: CookieSessionAdapter, storageOptions: ImageStorageOptions): ImageRouteDependencies {
+  const storage = 'directory' in storageOptions
+    ? new PrivateImageStorage(storageOptions.directory)
+    : createS3ImageStorage(storageOptions)
   return {
     ...adapter,
     storage,

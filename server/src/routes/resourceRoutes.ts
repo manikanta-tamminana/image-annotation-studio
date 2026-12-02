@@ -7,6 +7,10 @@ import {
   createDataset as createDatasetService,
   createProject as createProjectService,
   createWorkspace as createWorkspaceService,
+  updateProject as updateProjectService,
+  updateDataset as updateDatasetService,
+  updateClass as updateClassService,
+  updateWorkspace as updateWorkspaceService,
   listClasses as listClassesService,
   listDatasets as listDatasetsService,
   listProjects as listProjectsService,
@@ -20,12 +24,16 @@ export type ResourceRouteDependencies = Pick<AnnotationRouteDependencies, 'authe
   service: {
     listWorkspaces: (actor: AuthenticatedActor, options: ListOptions) => Promise<unknown>
     createWorkspace: (actor: AuthenticatedActor, body: Record<string, unknown>) => Promise<unknown>
+    updateWorkspace: (actor: AuthenticatedActor, workspaceId: string, body: Record<string, unknown>) => Promise<unknown>
     listProjects: (actor: AuthenticatedActor, workspaceId: string, options: ListOptions) => Promise<unknown>
     createProject: (actor: AuthenticatedActor, workspaceId: string, body: Record<string, unknown>) => Promise<unknown>
     listDatasets: (actor: AuthenticatedActor, projectId: string, options: ListOptions) => Promise<unknown>
     createDataset: (actor: AuthenticatedActor, projectId: string, body: Record<string, unknown>) => Promise<unknown>
     listClasses: (actor: AuthenticatedActor, projectId: string, options: ListOptions) => Promise<unknown>
     createClass: (actor: AuthenticatedActor, projectId: string, body: Record<string, unknown>) => Promise<unknown>
+    updateProject: (actor: AuthenticatedActor, projectId: string, body: Record<string, unknown>) => Promise<unknown>
+    updateDataset: (actor: AuthenticatedActor, datasetId: string, body: Record<string, unknown>) => Promise<unknown>
+    updateClass: (actor: AuthenticatedActor, classId: string, body: Record<string, unknown>) => Promise<unknown>
   }
 }
 
@@ -35,12 +43,16 @@ export function createPostgresResourceRoutes(pool: Pool, adapter: CookieSessionA
     service: {
       listWorkspaces: (actor, options) => listWorkspacesService(pool, actor, options),
       createWorkspace: (actor, body) => createWorkspaceService(pool, actor, body.name),
+      updateWorkspace: (actor, workspaceId, body) => updateWorkspaceService(pool, actor, workspaceId, body.name),
       listProjects: (actor, workspaceId, options) => listProjectsService(pool, actor, workspaceId, options),
       createProject: (actor, workspaceId, body) => createProjectService(pool, actor, workspaceId, { name: body.name, description: body.description }),
       listDatasets: (actor, projectId, options) => listDatasetsService(pool, actor, projectId, options),
       createDataset: (actor, projectId, body) => createDatasetService(pool, actor, projectId, body.name),
       listClasses: (actor, projectId, options) => listClassesService(pool, actor, projectId, options),
       createClass: (actor, projectId, body) => createClassService(pool, actor, projectId, { name: body.name, color: body.color }),
+      updateProject: (actor, projectId, body) => updateProjectService(pool, actor, projectId, body),
+      updateDataset: (actor, datasetId, body) => updateDatasetService(pool, actor, datasetId, body.name),
+      updateClass: (actor, classId, body) => updateClassService(pool, actor, classId, { name: body.name, color: body.color }),
     },
   }
 }
@@ -57,6 +69,14 @@ export function registerResourceRoutes(app: FastifyInstance, dependencies: Resou
     const body = bodyRecord(request.body)
     if (!body) return validation(reply, request.id, 'body', 'Request body must be an object.')
     try { return reply.code(201).send(await dependencies.service.createWorkspace(actor, body)) } catch (error) { return handle(error, reply, request.id) }
+  })
+  app.patch<{ Params: { workspaceId: string }; Body: unknown }>('/api/v1/workspaces/:workspaceId', async (request, reply) => {
+    const actor = await mutate(request, reply, dependencies)
+    if (!actor) return
+    if (!isUuid(request.params.workspaceId)) return validation(reply, request.id, 'workspaceId', 'Workspace ID is invalid.')
+    const body = bodyRecord(request.body)
+    if (!body || !('name' in body) || !hasOnlyKeys(body, ['name'])) return validation(reply, request.id, 'body', 'Provide only a name to update a workspace.')
+    try { return await dependencies.service.updateWorkspace(actor, request.params.workspaceId, body) } catch (error) { return handle(error, reply, request.id) }
   })
 
   app.get<{ Params: { workspaceId: string } }>('/api/v1/workspaces/:workspaceId/projects', async (request, reply) => {
@@ -102,6 +122,31 @@ export function registerResourceRoutes(app: FastifyInstance, dependencies: Resou
     const body = bodyRecord(request.body)
     if (!body) return validation(reply, request.id, 'body', 'Request body must be an object.')
     try { return reply.code(201).send(await dependencies.service.createClass(actor, request.params.projectId, body)) } catch (error) { return handle(error, reply, request.id) }
+  })
+
+  app.patch<{ Params: { projectId: string }; Body: unknown }>('/api/v1/projects/:projectId', async (request, reply) => {
+    const actor = await mutate(request, reply, dependencies)
+    if (!actor) return
+    if (!isUuid(request.params.projectId)) return validation(reply, request.id, 'projectId', 'Project ID is invalid.')
+    const body = bodyRecord(request.body)
+    if (!body || !hasOnlyKeys(body, ['name', 'description']) || Object.keys(body).length === 0) return validation(reply, request.id, 'body', 'Provide only name and/or description to update a project.')
+    try { return await dependencies.service.updateProject(actor, request.params.projectId, body) } catch (error) { return handle(error, reply, request.id) }
+  })
+  app.patch<{ Params: { datasetId: string }; Body: unknown }>('/api/v1/datasets/:datasetId', async (request, reply) => {
+    const actor = await mutate(request, reply, dependencies)
+    if (!actor) return
+    if (!isUuid(request.params.datasetId)) return validation(reply, request.id, 'datasetId', 'Dataset ID is invalid.')
+    const body = bodyRecord(request.body)
+    if (!body || !('name' in body) || !hasOnlyKeys(body, ['name'])) return validation(reply, request.id, 'body', 'Provide only a name to update a dataset.')
+    try { return await dependencies.service.updateDataset(actor, request.params.datasetId, body) } catch (error) { return handle(error, reply, request.id) }
+  })
+  app.patch<{ Params: { classId: string }; Body: unknown }>('/api/v1/classes/:classId', async (request, reply) => {
+    const actor = await mutate(request, reply, dependencies)
+    if (!actor) return
+    if (!isUuid(request.params.classId)) return validation(reply, request.id, 'classId', 'Class ID is invalid.')
+    const body = bodyRecord(request.body)
+    if (!body || !hasOnlyKeys(body, ['name', 'color']) || Object.keys(body).length === 0) return validation(reply, request.id, 'body', 'Provide only name and/or color to update a class.')
+    try { return await dependencies.service.updateClass(actor, request.params.classId, body) } catch (error) { return handle(error, reply, request.id) }
   })
 }
 
@@ -157,3 +202,4 @@ function isPgUniqueViolation(error: unknown): boolean {
 
 function isUuid(value: string): boolean { return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value) }
 function bodyRecord(value: unknown): Record<string, unknown> | null { return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null }
+function hasOnlyKeys(value: Record<string, unknown>, allowed: string[]): boolean { return Object.keys(value).every((key) => allowed.includes(key)) }

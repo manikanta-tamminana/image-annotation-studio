@@ -4,8 +4,14 @@ import path from 'node:path'
 
 export type StoredImage = { objectKey: string; bytes: Buffer }
 
+export interface ImageStorage {
+  write(bytes: Buffer, extension: 'png' | 'jpg'): Promise<string>
+  read(objectKey: string): Promise<Buffer>
+  remove(objectKey: string): Promise<void>
+}
+
 /** Private filesystem object storage. Keys are generated server-side and never derived from client paths. */
-export class PrivateImageStorage {
+export class PrivateImageStorage implements ImageStorage {
   readonly root: string
 
   constructor(rootDirectory: string) {
